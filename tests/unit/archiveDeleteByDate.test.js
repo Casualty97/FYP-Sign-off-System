@@ -88,7 +88,7 @@ function panel() {
     const waiting = [], notices = [], windows = [], sent = [];
     const page = vm.createContext({
         document: { getElementById: (id) => parts[id] || null }, sessionStorage: { getItem: () => 'staff' }, console: { log() {}, error() {} },
-        archiveView: { say() {} }, closeArchiveDeletePanel() {}, loadArchiveData: async () => {},
+        archiveView: { say() {} }, closeArchiveDeletePanel() {}, loadArchiveData: async () => {}, archiveCopies: async () => '',
         showNotification: (text) => notices.push(text),
         showDeletionConfirmationModal: (count, type, day) => { const dialog = { count, day }; windows.push(dialog); return dialog; },
         fetch: (url, options) => {

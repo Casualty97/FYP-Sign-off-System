@@ -320,17 +320,17 @@ test('the question about the email goes with its sign off: another one in the sh
     let say;
     Object.assign(page, { rfAsk() {}, uiConfirm: (options) => { asked.push(options); return new Promise((resolve) => { say = resolve; }); }, fetch: async (url) => { posts.push(url); return { status: 200, json: async () => ({ success: true, flagUpdated: true }) }; },
         showNotification: (...told) => { notes.push(told); }, uiDropQuestions: () => { dropped.push(asked.at(-1).still()); }, miStamp: (at) => 'day of ' + at });
-    const added = [], sheet = parts['mt-journey'] = { open: true, closing: false, close() { this.open = false; }, append: (el) => { added.push(el); }, classList: { contains: (name) => name === 'is-closing' && sheet.closing, add() { sheet.closing = true; }, remove() {} } }, NOTE = ['Nothing was sent, because the page does not show this sign off any more.', 'warning'];
+    const added = [], sheet = parts['mt-journey'] = { open: true, close() { this.open = false; }, append: (el) => { added.push(el); }, classList: { add() {}, remove() {} } }, NOTE = ['Nothing was sent, because the page does not show this sign off any more.', 'warning'];
     const cases = [
         [() => {}, true], [() => { rf.asked = { quiet: true }; }, true, 'the sheet is read again by itself'],
         [() => { told({ row: { feedback_id: 8 }, email: failed }); }, false, 'Back opened another sign off'],
         [() => { told({ row: { received_at: iso(NOW - 40 * MIN) }, email: failed }); }, false, 'the number belongs to another one now'],
         [() => { rf.asked = { done: true, other: true }; }, false, 'and the sheet says so'], [() => { rf.asked = { quiet: false }; rf.openTrace = null; }, false, 'another one is still being read'],
-        [() => { sheet.open = false; }, false, 'the sheet is closed'], [() => { sheet.closing = true; }, false, 'it is on its way out']
+        [() => { sheet.open = false; }, false, 'the sheet is closed']
     ];
     page.document.querySelector = (selector) => (selector === '.notification' ? selector : null);
     for (const [change, sends, name] of cases) {
-        Object.assign(rf, { asked: null }); Object.assign(sheet, { open: true, closing: false }); rf.mails.clear(); posts.length = notes.length = added.length = 0;
+        Object.assign(rf, { asked: null }); sheet.open = true; rf.mails.clear(); posts.length = notes.length = added.length = 0;
         told({ email: failed });
         page.rfResend();
         assert.deepEqual([asked.at(-1).still(), asked.at(-1).message.includes('the sign off of day of ' + iso(NOW - 17 * MIN) + '. ')], [true, true], 'it says which one');
@@ -341,13 +341,12 @@ test('the question about the email goes with its sign off: another one in the sh
         assert.deepEqual([posts, notes], sends ? [['/api/feedback/feedback/7/retry-email'], []] : [[], [NOTE]], name);
         assert.deepEqual(added, !sends && sheet.open ? ['.notification'] : [], 'over an open sheet, or nobody sees it');
     }
-    // pressed while the sheet goes away: no question
-    Object.assign(rf, { asked: null }); Object.assign(sheet, { open: true, closing: true });
+    // pressed when the sheet is closed already: no question
+    Object.assign(rf, { asked: null }); sheet.open = false;
     told({ email: failed });
     const before = asked.length;
     page.rfResend();
     assert.equal(asked.length, before);
-    sheet.closing = false;
     // the sheet is left while the question is open: the question is told at once, before anything else looks for an open window
     Object.assign(rf, { asked: null }); sheet.open = true;
     told({ email: failed });

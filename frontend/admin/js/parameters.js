@@ -811,6 +811,9 @@ function keepTintDefault(hours) {
 }
 // <Jun Kai end>
 
+// <Jun Kai/> a number as it was typed: the server refuses an empty field or one that cannot be right, and this page never makes another number of it
+const parameterNumber = (id) => { const typed = getInputValue(id); return typed === '' ? '' : Number(typed); };
+
 function collectParameterForm() {
     const sharedLeafScale = collectSharedLeafScale();
     const feedbackBackground = getInputValue('param-feedbackBackground');
@@ -833,7 +836,7 @@ function collectParameterForm() {
                 [category, getInputValue('param-pledgeColour-' + category)]
             )),
             allowMultiplePledges: getInputValue('param-allowMultiplePledges') === 'true',
-            temporaryRetentionDays: Math.min(365, Math.max(1, Number(getInputValue('param-temporaryRetentionDays')) || 7)),
+            temporaryRetentionDays: parameterNumber('param-temporaryRetentionDays'), // <Jun Kai/>
             pledgeExamples: [
                 getInputValue('param-pledgeExample1'),
                 getInputValue('param-pledgeExample2'),
@@ -939,7 +942,7 @@ function collectParameterForm() {
         archiveSettings: {
             autoArchiveEnabled: getCheckedValue('archive-autoArchiveEnabled'),
             archiveAfterDays: Number(getInputValue('archive-archiveAfterDays')) || 90,
-            keepRecentFeedbackCount: Number(getInputValue('archive-keepRecentFeedbackCount')) || 0
+            keepRecentFeedbackCount: parameterNumber('archive-keepRecentFeedbackCount') // <Jun Kai/>
         }
     };
 }
@@ -1068,28 +1071,70 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
     }
 }*/
 
-// Run configured archive update from the admin panel (Done by Caeden)
+// <Jun Kai start>
+// "Run archive update now" (Auto move to Archived Feedback): the window says what moves, and only that moves after a yes. When the records or the saved
+// settings changed in between, nothing moves and the window comes again with the new number
+let archiveUpdateOpen = false; // a second click while it counts opens no second window
 async function runConfiguredArchiveNow() {
-    if (!(await uiConfirm({ title: 'Run the archive update now?', message: 'It uses the archive timing saved on this page. Save your changes first if you changed the timing.', confirmText: 'Run now' }))) return; // <Jun Kai/> a kit window instead of the browser's box
-
+    if (archiveUpdateOpen) return;
+    archiveUpdateOpen = true;
     try {
-        setParameterStatus('Running archive update...', 'info');
-        const response = await fetch('/api/admin/archive/update-status', {
-            method: 'POST',
-            credentials: 'include'
-        });
-        const data = await response.json();
-
-        if (!response.ok || !data.success) {
-            throw new Error(data.error || 'Failed to run archive update');
+        for (let again = false; ; again = true) {
+            setParameterStatus('Counting the records...', 'info');
+            const counted = await archiveUpdateAnswer('The records could not be counted, because no answer came. Nothing was moved.');
+            if (!counted.moving) {
+                setParameterStatus('Nothing to move.', 'info');
+                return await uiAlert({ title: 'No record moves now', content: archiveUpdateText(counted, again) });
+            }
+            setParameterStatus('Nothing moves before you say yes.', 'info');
+            if (!(await uiConfirm({ title: 'Run the archive update now?', content: archiveUpdateText(counted, again), confirmText: `Move ${vaPlural(counted.moving, 'record')}`, danger: true, wait: 500 }))) {
+                return setParameterStatus('No record was moved.', 'info');
+            }
+            setParameterStatus(`Moving ${vaPlural(counted.moving, 'record')}...`, 'info');
+            const { moving, from, to, archiveAfterDays, keepRecentFeedbackCount } = counted;
+            const done = await archiveUpdateAnswer('It is not known whether the records moved, because no answer came. Look at Archived Feedback before you run it again.',
+                { shown: { moving, from, to, archiveAfterDays, keepRecentFeedbackCount } });
+            if (!done.changed) return setParameterStatus(`${vaPlural(done.archivedNow, 'record')} moved to Archived Feedback. ${vaPlural(done.staying, 'record')} ${done.staying === 1 ? 'stays' : 'stay'} in Feedback.`, 'success');
         }
-
-        setParameterStatus(`Archive update complete. ${data.archivedNow || 0} feedback record(s) moved after ${data.archiveAfterDays || 90} days.`, 'success');
     } catch (error) {
-        console.error('Error running archive update:', error);
-        setParameterStatus(error.message || 'Failed to run archive update.', 'error');
-    }
+        console.error('Archive update:', error);
+        setParameterStatus(error.message, 'error');
+    } finally { archiveUpdateOpen = false; }
 }
+
+// the answer of the server, also the one that says that something changed. silent: what is said when none came
+async function archiveUpdateAnswer(silent, body = null) {
+    const options = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
+    const data = await fetch('/api/admin/archive/update-status', { credentials: 'include', ...options }).then((response) => response.json()).catch(() => { throw new Error(silent); });
+    if (!data.success && !data.changed) throw new Error(data.error || silent);
+    return data;
+}
+
+// The inside of the window, in the look of the window of Visitor Data Archive
+function archiveUpdateText(counted, again) {
+    const { moving, staying, younger, archiveAfterDays, keepRecentFeedbackCount: keep } = counted;
+    const age = document.querySelector(`#archive-archiveAfterDays option[value="${Number(archiveAfterDays)}"]`)?.textContent || vaPlural(archiveAfterDays, 'day');
+    const day = (time) => vaDayText(vaSgt(time)?.iso), days = [...new Set([day(counted.from), day(counted.to)])];
+    const content = document.createElement('div');
+    content.className = 'va-dialog-body';
+    const add = (parent, tag, name, text) => { const part = document.createElement(tag); part.className = name; part.textContent = text; parent.append(part); return part; };
+    const warn = (text) => { add(content, 'p', 'ui-note ui-note-warn', text).style.margin = '0 0 16px'; };
+    if (again) warn('No record was moved, because the records or the saved settings changed since the last window. This is the new number.');
+    if (changedParameters().archiveSettings) warn('Your changes of the archive settings are not saved, so they do not count here. The saved settings are used.');
+    const box = add(content, 'div', 'va-preview', '');
+    add(box, 'div', 'va-preview-lead', moving ? `${vaNum(moving)} of ${vaPlural(moving + staying, 'record')} ${moving === 1 ? 'moves' : 'move'} from Feedback to Archived Feedback`
+        : staying > 1 ? `All ${vaNum(staying)} records stay in Feedback` : staying ? 'The only record stays in Feedback' : 'There is no record in Feedback');
+    const rows = add(box, 'dl', 'va-summary', ''), row = (name, text) => { const line = add(rows, 'div', 'va-summary-row', ''); add(line, 'dt', '', name); add(line, 'dd', '', text); };
+    if (moving) row('Submitted', days.length === 1 ? `On ${days[0]}` : `From ${days[0]} to ${days[1]}`);
+    row('Rule', keep ? `The newest ${keep === 1 ? 'one stays, however old it is' : `${vaNum(keep)} stay, however old they are`}, and all others move${younger ? `, also the ${vaNum(younger)} younger than ${age}` : ''}.` : `Older than ${age}`);
+    if (moving) {
+        row('What changes', 'These records leave Feedback Reports, the Pledgeboard, Pulse, the School impact report and, on the Dashboard, Feedback breakdown, the Journey Passport numbers and the alerts. Feedback today, This month, Feedback trends, the leaves on the tree and the total of all pledges stay.');
+        row('Way back', 'None: no page can move a record back. The records are not deleted, and Archived Feedback still shows them.');
+    }
+    row('Auto move', counted.automatic ? 'On: the same happens by itself once a day.' : 'Off: records only move when somebody presses this button.');
+    return content;
+}
+// <Jun Kai end>
 
 function updateBeautyFilterOption() {}
 

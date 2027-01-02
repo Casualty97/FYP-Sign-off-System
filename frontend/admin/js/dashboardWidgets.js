@@ -10,7 +10,6 @@ const dashboardWidgets = (function () {
     const num = (value) => count(value).toLocaleString();
     const f1 = (n) => (Math.round(n * 10) / 10).toString();
     const icon = (name, size) => uiIcon(name, size || 16);
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // what a widget's frame takes of its height: the padding, the title row and the border
     const CHROME = 64;
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -195,8 +194,10 @@ const dashboardWidgets = (function () {
     }
     // rows: [label, colour name, value, the words of its tip]; plain: no dot, the value takes the colour
     const legend = (rows, plain) => '<div class="wg-legend' + (plain ? ' is-plain' : '') + '">' + rows.map((r) => '<div class="is-' + r[1] + '"' + tipAttr(r[3]) + '><i></i><span>' + esc(r[0]) + '</span><b>' + esc(r[2]) + '</b></div>').join('') + '</div>';
+    // how many percent of all, by the rule of the Reliability card (maintenanceReliability.js): a share that is not whole never says 100% or 0%
+    const share = (n, all) => maintenanceReliability.pct(all ? Math.min(100, (n / all) * 100) : 0);
     // unit: a small word after the number, like "days"
-    const value = (v, unit) => '<div class="wg-value" data-count="' + count(v) + '">' + num(v) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</div>';
+    const value = (v, unit) => '<div class="wg-value">' + num(v) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</div>';
     // a word in the place of the number; a long one is drawn smaller so it fits a small widget
     const word = (text) => '<div class="wg-value ' + (String(text).length > 7 ? 'is-text' : 'is-word') + '">' + esc(text) + '</div>';
     // A number with a note: the drawing goes under them on a small widget and beside them on a medium one. more: a
@@ -221,6 +222,24 @@ const dashboardWidgets = (function () {
         if (!pen) return text.length * 7.2; // a browser can refuse the canvas: too wide is better than cut
         pen.font = font + ' ' + getComputedStyle(document.body).fontFamily;
         return pen.measureText(text).width;
+    }
+    // the first of these notes that fits whole into this width and height. A name longer than the whole line never fits
+    function noteThatFits(notes, width, height) {
+        const font = '400 12.5px', space = textWidth(' ', font);
+        return notes.find((note) => {
+            const wide = note.split(' ').map((part) => textWidth(part, font));
+            let lines = 1, used = 0;
+            wide.forEach((w) => { if (used && used + space + w > width) { lines += 1; used = w; } else used += (used ? space : 0) + w; });
+            return lines * 17 <= height && Math.max(...wide) <= width;
+        });
+    }
+    // A number and the first of these notes that stands whole under it, in two lines at most, so that the line of the days keeps its room.
+    // Down to 2 px above the edge of the card: in the narrowest one two lines only have room under a smaller number. A bold part of a
+    // note takes up to 3 px more
+    function numberAndNote(it, box, n, notes) {
+        const wide = (box.w - 34) * (it.size === 'S' ? 1 : 0.42) - 3, fits = (number) => noteThatFits(notes, wide, Math.min(34, box.h - 57 - number));
+        const under = fits(41), note = under || fits(31);
+        return [under || !note ? value(n) : '<div class="wg-value is-word">' + num(n) + '</div>', note];
     }
     // The rows of Needs you. In a large card (roomy) a title may take two lines, which makes only its own row higher. The count in the
     // title says how many need somebody, so a line says how many of them have no row. A lower card says it when that costs no row
@@ -250,6 +269,13 @@ const dashboardWidgets = (function () {
     const many = (n, one, more) => num(n) + ' ' + (count(n) === 1 ? one : more);
     // the tip of each day of a feedback trend
     const trendTips = (data) => trendValues(data).map((v, i) => num(v) + ' feedback|' + dayLabel((data.labels || [])[i]));
+    // a chart in words, for somebody who hears the page: a week says every day, a longer time its sum, its highest and its newest day
+    function trendWords(data) {
+        const vals = trendValues(data), at = (i) => dayLabel((data.labels || [])[i]);
+        if (vals.length <= 7) return 'Feedback per day: ' + vals.map((v, i) => at(i) + ': ' + num(v)).join('; ');
+        const sum = vals.reduce((a, b) => a + b, 0), high = Math.max.apply(null, vals), days = vals.filter((v) => v === high).length;
+        return 'Feedback per day, last ' + vals.length + ' days: ' + num(sum) + ' in total' + (high ? ', the highest ' + num(high) + (days === 1 ? ' on ' + at(vals.indexOf(high)) : ' on ' + days + ' days') : '') + ', the newest day ' + num(vals[vals.length - 1]);
+    }
     const dayRows = (data) => (data.labels || []).map((label, i) => ({ day: String(label).split('\n')[0], date: dayLabel(label), leaves: count((data.leafData || [])[i]), pledges: count((data.pledgeData || [])[i]) }));
     const bothTip = (r) => many(r.leaves, 'leaf', 'leaves') + ', ' + many(r.pledges, 'pledge', 'pledges') + '|' + r.date;
     const RANGES = [['week', 'Week'], ['month', 'Month'], ['year', 'Year']];
@@ -272,7 +298,7 @@ const dashboardWidgets = (function () {
             sub: over(i) ? 'Not found any more by the newest check' : i.status === 'acknowledged' ? 'Being handled' + (i.acknowledged_by ? ' by ' + i.acknowledged_by : '') : 'Open incident, opened ' + ago(i.opened_at) }))
             .sort((a, b) => a.calm - b.calm || a.rank - b.rank);
     }
-    // the alerts that need staff, the most urgent first. all: also the calm ones, about which nobody can do anything now
+    // the alerts that need staff, the most urgent first. all: also the calm ones, which are told but ask for nobody now
     function needsList(all) {
         const order = { high: 0, medium: 1 };
         return allAlerts().filter((a) => a.id !== 'monitoring-normal' && (a.calm ? all : severity(a) !== 'low')).sort((a, b) => (order[severity(a)] ?? 2) - (order[severity(b)] ?? 2));
@@ -297,7 +323,9 @@ const dashboardWidgets = (function () {
         if (first) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: ([p.sub, p.real].filter(Boolean).join(' ') + also).trim(), id: '' };
         if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: [alerts[0].message, p && p.real].filter(Boolean).join(' ') + also, ...(alerts[0].open ? { id: alerts[0].open } : {}) };
         if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };
-        const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed is being handled or was not found any more.' : ''));
+        // a calm alert needs nobody now, but it stands in the lists below, so it is named here and the line never says "no alert"
+        const calm = needsList(true).filter((a) => a.calm).map((a) => ' ' + (a.brief || a.title || 'Alert') + '.').join('');
+        const none = (calm ? 'No open incident.' + calm : 'No open incident and no alert.') + (old || (!needsIncidents().length ? '' : (calm ? ' The incidents that are still listed are' : ' What is still listed is') + ' being handled or ' + (calm ? 'were' : 'was') + ' not found any more.'));
         if (!p) return { tone: 'calm', text: none, sub: 'Reading the last sign off check.' };
         // not known is never green, and Maintenance says what to do about it
         if (p.s === 'off') return { tone: 'calm', text: p.text, sub: (p.came ? p.came + ' ' + p.checks + ' ' : real) + (p.grey ? '' : p.sub.replace(' Press Check now to check again.', '') + ' ') + none, id: '' };
@@ -323,7 +351,7 @@ const dashboardWidgets = (function () {
             return svg('<path class="wg-stroke' + second + '" d="' + curve(pts) + '" vector-effect="non-scaling-stroke"/>') +
                 pts.map((p) => '<b class="wg-point' + second + '" style="left:' + f1(p[0]) + '%;top:' + f1(p[1]) + '%"></b>').join('');
         };
-        return '<div class="wg-plot">' + gridLines(top) + '<div class="wg-chart" role="img" aria-label="Leaves and pledges per day"' + tipsOf(rows.map(bothTip)) + '>' + one('pledges', ' is-second') + one('leaves', '') + guide(false) + '</div></div>' +
+        return '<div class="wg-plot">' + gridLines(top) + '<div class="wg-chart" role="img" aria-label="Leaves and pledges per day: ' + esc(rows.map((r) => r.date + ': ' + bothTip(r).split('|')[0]).join('; ')) + '"' + tipsOf(rows.map(bothTip)) + '>' + one('pledges', ' is-second') + one('leaves', '') + guide(false) + '</div></div>' +
             '<div class="wg-xs is-days">' + rows.map((r) => '<span>' + esc(r.day) + '<b>' + num(r.leaves) + '</b><b class="is-second">' + num(r.pledges) + '</b></span>').join('') + '</div>';
     }
     // Leaves and Pledges: the total of the last 6 days over one bar per day
@@ -339,6 +367,8 @@ const dashboardWidgets = (function () {
     // page's own classes (admin.css .hw-key-* and .hw-c-*)
     const HW_PARTS = [['cpu', 'CPU', 'CPU, the processor'], ['memory', 'Memory', 'Memory'], ['gpu', 'GPU', 'GPU, the graphics chip'], ['disk', 'Disk', 'Disk']];
     const HW_WORDS = { ok: 'Normal', warn: 'High', down: 'Critical', none: 'No reading' };
+    // the sign of a tile that has no room for its word: an empty triangle for High, a full one for Critical, so the two differ in grey too
+    const hwSign = (level) => (level !== 'warn' && level !== 'down' ? '' : '<svg class="wg-hw-sign is-' + level + '" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.3 13 12.6H1Z"/><path d="M7 5.2v3.4M7 10.6v.1"/></svg>');
     const percent = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null);
     const gb = (mb) => (count(mb) / 1024).toFixed(1);
     // each part's reading (null: no reading), its level by the alert lines of the Hardware page, and the line under it
@@ -362,7 +392,7 @@ const dashboardWidgets = (function () {
             return { key, name, tip, v, note: notes[key] || '', brief: brief[key] || '', level: v === null ? 'none' : v >= line.critical ? 'down' : v >= line.warn ? 'warn' : 'ok' };
         });
     }
-    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit' });
     // "5 min ago" in the words of the incidents list
     const ago = (iso) => (typeof incidentAgoText === 'function' ? incidentAgoText(iso, Date.now()) : shortDate(iso));
     const plainText = (text) => (typeof incidentText === 'function' ? incidentText(text) : String(text || ''));
@@ -397,9 +427,23 @@ const dashboardWidgets = (function () {
                 if (names[mine]) names[mine].push(c.label);
             });
             const head = names[worst] ? HEALTH_WORDS[worst] + ': ' + names[worst].join(', ') : HEALTH_WORDS[worst] + (worst === 'o' && names.u.length ? ', unknown: ' + names.u.join(', ') : '');
-            blocks.push({ tone: worst === '-' ? 'n' : worst, tip: head + '|' + clock(from + s * slotMs) + ' to ' + clock(from + end * slotMs) });
+            blocks.push({ tone: worst === '-' ? 'n' : worst, tip: head + '|' + (names[worst] ? 'the worst result from ' : '') + clock(from + s * slotMs) + ' to ' + clock(from + end * slotMs) });
         }
         return blocks;
+    }
+    // the strip in words: how many blocks of each kind, then the newest times at which a check was down or needed a look, in the
+    // words of System Health (health.js) and from early to late like there. Checks with the same times stand together
+    function healthWords(blocks, n, history, checks) {
+        const kinds = ['o', 'w', 'd', 'u', 'n'].map((tone) => [blocks.filter((b) => b.tone === tone).length, HEALTH_WORDS[tone === 'n' ? '-' : tone].toLowerCase()]).filter((kind) => kind[0]);
+        const times = new Map(), now = Date.now();
+        checks.forEach((c) => ((history.stretches || {})[c.key] || { list: [] }).list.forEach((one) => {
+            if (one.state === 'u' || typeof healthStretchWords !== 'function') return;
+            const when = healthStretchWords(one, now, one.still), key = one.state + when;
+            if (times.has(key)) times.get(key).names.push(c.label); else times.set(key, { state: one.state, names: [c.label], when, to: one.to });
+        }));
+        const newest = [...times.values()].sort((a, b) => b.to - a.to);
+        return 'Health checks over the last 24 hours, the worst result of each ' + (n > 24 ? 'half hour' : 'hour') + ': ' + kinds.map((kind) => kind[0] + ' ' + (kind[0] > 1 ? kind[1].replace('needs', 'need') : kind[1])).join(', ') +
+            newest.slice(0, 4).reverse().map((t) => '. ' + HEALTH_WORDS[t.state] + ' ' + t.when + ': ' + t.names.join(', ')).join('') + (newest.length > 4 ? '. More on the System Health page' : '');
     }
     function bytes(n) {
         const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -423,31 +467,34 @@ const dashboardWidgets = (function () {
     const TYPES = {
         today: {
             icon: 'message', tone: 'blue', page: 'feedback-data', needs: () => ['stats', 'trends:week'],
-            render: (it) => {
+            render: (it, box) => {
                 const state = waiting('stats');
                 if (state) return instead(state, 'The feedback numbers');
-                const today = count(got('stats').value.feedbackToday);
-                // The line is the last 7 days, which end with today. The note compares its last two days, today and
-                // yesterday. Without those daily numbers the widget shows the number alone.
+                const stats = got('stats').value, today = count(stats.feedbackToday);
+                // The line is the last 7 days, which end with today. Without those daily numbers the widget shows no line
                 const weekData = got('trends:week').status === 'ok' ? got('trends:week').value : null, week = weekData ? trendValues(weekData) : [];
-                let note = 'feedback';
-                if (week.length >= 2) {
-                    const more = week[week.length - 1] - week[week.length - 2];
-                    note = more > 0 ? '<b class="wg-up">▲ ' + num(more) + '</b> more than yesterday' : more < 0 ? '<b class="wg-down">▼ ' + num(-more) + '</b> fewer than yesterday' : 'the same as yesterday';
-                }
-                return stat(it.size, value(today), note, week.length >= 2 ? line(week, 0, false, trendTips(weekData)) : '');
+                // The day is not over, so the note compares it with yesterday up to the same time of day. When the server could not
+                // count that, or yesterday had no feedback at all, nothing is compared
+                const byNow = stats.feedbackYesterdayByNow, more = today - byNow;
+                const notes = !today && stats.kioskNotOpenedYet === true ? ['the kiosk has not opened yet today', 'not opened yet today']
+                    : !Number.isInteger(byNow) ? [] : stats.feedbackYesterday === 0 ? ['feedback, none yesterday']
+                    : [(more > 0 ? '▲ ' + num(more) + ' more than' : more < 0 ? '▼ ' + num(-more) + ' fewer than' : 'the same as') + ' by this time yesterday', num(byNow) + ' by now yesterday'];
+                const [head, fitting] = numberAndNote(it, box, today, notes);
+                const note = (fitting || 'feedback').replace(/^([▲▼]) [\d,]+/, (n, way) => '<b class="wg-' + (way === '▲' ? 'up' : 'down') + '">' + n + '</b>');
+                return stat(it.size, head, note, week.length >= 2 ? line(week, 0, false, trendTips(weekData)) : '');
             }
         },
         month: {
             icon: 'calendar', tone: 'blue', page: 'feedback-data', needs: () => ['stats', 'trends:month'],
-            render: (it) => {
+            render: (it, box) => {
                 const state = waiting('stats');
                 if (state) return instead(state, 'The feedback numbers');
-                const stats = got('stats').value, now = sgtNow();
+                const stats = got('stats').value, now = sgtNow(), said = 'feedback in ' + MONTHS[now.getUTCMonth()];
                 // the last 30 days end with today: the days of this month are the last ones of them
                 const monthData = got('trends:month').status === 'ok' ? got('trends:month').value : null;
                 const days = monthData ? trendValues(monthData).slice(-now.getUTCDate()) : [];
-                return stat(it.size, value(stats.feedbackThisMonth ?? stats.feedbackSubmissions), 'feedback in ' + MONTHS[now.getUTCMonth()], days.length >= 2 ? line(days, 0, false, trendTips(monthData).slice(-days.length)) : '');
+                const [head, note] = numberAndNote(it, box, stats.feedbackThisMonth ?? stats.feedbackSubmissions, [said]);
+                return stat(it.size, head, note || said, days.length >= 2 ? line(days, 0, false, trendTips(monthData).slice(-days.length)) : '');
             }
         },
         trends: {
@@ -459,7 +506,7 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The feedback trend');
                 const data = got('trends:' + range).value, vals = trendValues(data);
                 if (vals.length < 2) return say('No feedback to show yet.');
-                return '<div class="wg-plot" role="img" aria-label="Feedback per day">' + gridLines(niceTop(Math.max.apply(null, vals))) + line(vals, niceTop(Math.max.apply(null, vals)), true, trendTips(data)) +
+                return '<div class="wg-plot" role="img" aria-label="' + esc(trendWords(data)) + '">' + gridLines(niceTop(Math.max.apply(null, vals))) + line(vals, niceTop(Math.max.apply(null, vals)), true, trendTips(data)) +
                     (vals.some((v) => v > 0) ? '' : '<p class="wg-state is-over">No feedback in this period.</p>') + '</div>' +
                     '<div class="wg-xs">' + trendLabels(data.labels || [], range).map((label) => '<span>' + esc(label) + '</span>').join('') + '</div>';
             }
@@ -470,8 +517,8 @@ const dashboardWidgets = (function () {
                 const state = waiting('feedback');
                 if (state) return instead(state, 'The feedback breakdown');
                 const stats = got('feedback').value, withEmail = count(stats.withEmail), without = count(stats.withoutEmail), total = withEmail + without;
-                const share = (n) => (total ? Math.round((n / total) * 100) : 0) + '%';
-                const tips = [num(withEmail) + ' with email, ' + share(withEmail) + '|Feedback that left an email address', num(without) + ' without email, ' + share(without) + '|Feedback with no email address'];
+                // retention.js empties the email of a temporary sign off after its days, so "without" is not only who left none
+                const tips = [num(withEmail) + ' with email, ' + share(withEmail, total) + '|Feedback whose email address is still kept', num(without) + ' without email, ' + share(without, total) + '|No email address was left, or it was deleted at the end of its keep time'];
                 const drawing = ring(total ? (withEmail / total) * 100 : 0, '<strong>' + num(total) + '</strong><span>submissions</span>', tips);
                 if (it.size === 'S') return '<div class="wg-row is-centre">' + drawing + '</div>';
                 return '<div class="wg-row">' + drawing + legend([['With email', 'tone', num(withEmail), tips[0]], ['Without email', 'well', num(without), tips[1]]]) + '</div>';
@@ -487,7 +534,7 @@ const dashboardWidgets = (function () {
                 const stats = got('feedback').value;
                 // the first number counts people, the others sign offs: somebody who came twice is one visitor with two sign offs
                 return '<div class="wg-stats">' + [[holders, 'Visitors with feedback'], [stats.withEmail, 'Sign offs with an email'], [stats.withPhoto, 'Sign offs with a photo'], [stats.longterm, 'Sign offs kept long term']]
-                    .map((s) => '<div><strong data-count="' + count(s[0]) + '">' + num(s[0]) + '</strong><span>' + s[1] + '</span></div>').join('') + '</div>';
+                    .map((s) => '<div><strong>' + num(s[0]) + '</strong><span>' + s[1] + '</span></div>').join('') + '</div>';
             }
         },
         passport: {
@@ -502,7 +549,7 @@ const dashboardWidgets = (function () {
                 const passport = got('passport').value, holders = count((passport.summary || {}).passportHolders);
                 if (!holders) return say("No visitor has a stamp yet. The first stamp comes with a visitor's first feedback.");
                 // one bar per stamp: how many of the visitors have it
-                const bar = (label, hint, n) => '<div' + tipAttr(num(n) + ' of ' + num(holders) + ' visitors, ' + Math.round(Math.min(100, (n / holders) * 100)) + '%|' + label + (hint ? ': ' + hint : '')) + '><span>' + esc(label) + '</span><u><i style="width:' + f1(Math.min(100, (n / holders) * 100)) + '%"></i></u><b>' + num(n) + '</b></div>';
+                const bar = (label, hint, n) => '<div' + tipAttr(num(n) + ' of ' + num(holders) + ' visitors, ' + share(n, holders) + '|' + label + (hint ? ': ' + hint : '')) + '><span>' + esc(label) + '</span><u><i style="width:' + f1(Math.min(100, (n / holders) * 100)) + '%"></i></u><b>' + num(n) + '</b></div>';
                 const stamps = (passport.stampBreakdown || []).map((s) => bar(s.label || 'Stamp', STAMP_HINTS[s.key] || '', count(s.count)));
                 if (it.size === 'M') return '<div class="wg-hbar">' + stamps.slice(0, rowsThatFit(box, 26, -9)).join('') + '</div>';
                 const topics = (passport.topicBreakdown || []).map((t) => bar(t.label || 'Topic', String(t.topic || '').replace(/-/g, ' '), count(t.count)));
@@ -547,32 +594,49 @@ const dashboardWidgets = (function () {
         },
         kiosk: {
             icon: 'monitor', tone: 'orange', page: 'server-schedule', needs: () => ['kiosk'], tellsSilence: true,
-            render: (it) => {
+            render: (it, box) => {
                 const entry = got('kiosk');
                 if (entry.status === 'loading') return say('Checking...');
-                let word = 'Not known', note = 'the status could not be read', dot = 'off', rows = '';
+                // notes: the whole sentence first, then shorter ones for a card that has no room for it
+                let word = 'Not known', notes = ['the status could not be read', 'status not read'], dot = 'off', rows = '';
                 if (entry.status === 'ok') {
                     // what the kiosk screens show: the kiosk server keeps running in off hours and after Close kiosk,
                     // while the kiosk page shows its closed screen (kiosk: the kiosk pages' own answer)
                     const running = Boolean(entry.value.kiosk_running), kiosk = entry.value.kiosk || { open: running }, open = running && Boolean(kiosk.open);
+                    // like on Operating Hours: a day has its date. The time stays on one line
+                    const at = kiosk.opensAt ? formatPlannedTime(kiosk.opensAt).replace(/^To/, 'to').replace(/ (?=[ap]m$)/, '\u00a0') : '', cut = at.lastIndexOf(' ');
                     const closed = kiosk.byAdmin ? 'closed by an admin until Start kiosk'
-                        : kiosk.opensAt ? 'closed in off hours, opens ' + formatPlannedTime(kiosk.opensAt).replace(/^To/, 'to') // like on Operating Hours: a day has its date
+                        : kiosk.opensAt ? 'closed in off hours, opens ' + at
                         : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '", and no policy opens it again'
                         : 'closed, and no policy opens it again';
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
                     // both are told: a planned closing does not explain a kiosk server that is down
-                    note = !running ? 'the kiosk server is not answering' + (kiosk.open === false ? ', and the kiosk is ' + closed : '') : open ? 'the kiosk page is open' : closed;
+                    const down = 'the kiosk server is not answering';
+                    // in the narrowest card "Closed" stands above them already, so the last ones do not say it again, and one has the time first
+                    notes = !running ? (kiosk.open === false ? [down + ', and the kiosk is ' + closed] : []).concat(down, 'no answer')
+                        : open ? ['the kiosk page is open']
+                        : [closed].concat(kiosk.byAdmin ? 'by an admin' : kiosk.opensAt ? ['opens ' + at, 'until ' + at.slice(cut + 1) + ' ' + at.slice(0, cut), 'in off hours'] : [kiosk.closedBy ? 'closed, and no policy opens it again' : [], 'no policy opens it again'].flat());
                     dot = open ? 'on' : running ? 'off' : 'down';
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
                 }
                 if (silent('kiosk')) {
-                    note = 'the server gave no answer' + (entry.status === 'ok' ? ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0') : ''); // the time stays on one line
+                    const none = 'the server gave no answer';
+                    notes = (entry.status === 'ok' ? [none + ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0')] : []).concat(none, 'no answer'); // the time stays on one line
                     word = 'Not known';
                     dot = 'off';
                     rows = '';
                 }
-                const lead = '<div class="wg-value is-word"><i class="wg-dot is-' + dot + '"></i>' + word + '</div><div class="wg-note">' + esc(note) + '</div>';
-                return it.size === 'S' || !rows ? lead : '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + rows + '</div></div>';
+                // in a small card the word gets smaller when it would not stand on one line with its dot
+                const whole = 17 + textWidth(word, '750 30px'), wide = box.w - 34, long = it.size === 'S' && whole > wide;
+                // under the word, down to 6 px above the edge of the card
+                const high = box.h - CHROME + 3 - (!long ? 31 : 14 + textWidth(word, '750 20px') > wide ? 48 : 24);
+                const lead = (note) => '<div class="wg-value ' + (long ? 'is-text' : 'is-word') + '"><i class="wg-dot is-' + dot + '"></i>' + word + '</div><div class="wg-note"' + (note === notes[0] ? '' : ' title="' + esc(notes[0]) + '"') + '>' + esc(note) + '</div>';
+                // the two states stand beside the sentence only while the whole sentence fits there. Without them it has the width of the card.
+                // The letters of the word stand 0.6 px closer than they are measured
+                if (it.size !== 'S' && rows && noteThatFits([notes[0]], Math.max(wide * 0.42, whole - 0.6 * word.length), high)) {
+                    return '<div class="wg-row"><div class="wg-col is-lead">' + lead(notes[0]) + '</div><div class="wg-col">' + rows + '</div></div>';
+                }
+                return lead(noteThatFits(notes, wide, high) || notes[notes.length - 1]);
             }
         },
         needs: {
@@ -602,9 +666,10 @@ const dashboardWidgets = (function () {
             icon: 'alert', tone: 'orange', page: '', needs: () => ['alerts'],
             end: () => {
                 if (got('alerts').status !== 'ok') return '';
-                const active = allAlerts().filter((a) => severity(a) !== 'low' || a.id !== 'monitoring-normal');
+                // the same count as in "Needs you". A calm one is not active, but "no urgent alerts" would sound like nothing is there
+                const active = needsList(), low = needsList(true).length;
                 const tone = active.some((a) => severity(a) === 'high') ? 'red' : active.length ? 'amber' : 'green';
-                return '<span class="wg-tag is-' + tone + '">' + (active.length ? active.length + ' active' : 'No urgent alerts') + '</span>';
+                return '<span class="wg-tag is-' + tone + '">' + (active.length ? active.length + ' active' : low ? low + ' low' : 'No urgent alerts') + '</span>';
             },
             render: (it, box) => {
                 const state = got('alerts').status;
@@ -614,7 +679,7 @@ const dashboardWidgets = (function () {
                 if (!all.length) return say('No intervention alerts available yet.');
                 // a large widget also shows what to do about each alert, as long as every alert still fits
                 const room = box.h - CHROME + 2, full = it.size === 'L' && all.length * 79 <= room;
-                return '<div class="wg-list">' + all.slice(0, full ? all.length : Math.max(1, Math.floor(room / 49))).map((a) => item(DOT[severity(a)] || 'green', a.title || 'Intervention alert',
+                return '<div class="wg-list">' + all.slice(0, full ? all.length : Math.max(1, Math.floor(room / 49))).map((a) => item(a.calm ? 'soft' : DOT[severity(a)] || 'green', a.title || 'Intervention alert',
                     (LEVEL[severity(a)] || 'Low') + ' · ' + (a.message || ''), a.metric || '', full ? a.suggestedAction || '' : '')).join('') + '</div>';
             }
         },
@@ -648,7 +713,8 @@ const dashboardWidgets = (function () {
                     const tip = (n === null ? 'No reading' : n + '% in use · ' + HW_WORDS[p.level]) + '|' + p.tip + (note ? ', ' + note : '');
                     let tile = '<div class="wg-hw-tile hw-key-' + p.key + '" data-s="' + p.level + '" data-tip="' + esc(tip) + '"><div class="wg-hw-top"><span class="wg-hw-name">' + p.name + '</span>' +
                         (it.size === 'L' ? '<span class="wg-hw-pill">' + HW_WORDS[p.level] + '</span>' : it.size === 'M' ? '<i class="wg-hw-dot" aria-hidden="true"></i>' : '') + '</div>' +
-                        '<div class="wg-hw-num hw-key-value">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>') + '</div>';
+                        (it.size === 'L' || n === null ? '' : '<span class="wg-hw-word is-' + p.level + '">' + HW_WORDS[p.level] + '</span>') +
+                        '<div class="wg-hw-num hw-key-value' + (n > 99 ? ' is-full' : '') + '">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>' + (it.size === 'L' ? '' : hwSign(p.level))) + '</div>';
                     if (it.size !== 'S') tile += '<div class="wg-hw-bar"><u class="hw-c-' + p.key + '" style="width:' + (n || 0) + '%"></u></div>';
                     if (it.size === 'L') {
                         const top = Math.min(100, Math.max(10, Math.max.apply(null, past.concat(0)) * 1.25));
@@ -725,7 +791,8 @@ const dashboardWidgets = (function () {
                 if (!latest.length) return say('No check gave a result lately.');
                 // an hour a block when half hours would be thinner than 4 pixels
                 const wide = it.size === 'M' && ((box.w - 32) * 0.6) / 48 >= 4;
-                const strip = '<div class="wg-strip" role="img" aria-label="Health checks over the last 24 hours">' + healthBlocks(data.history, checks, wide ? 48 : 24)
+                const blocks = healthBlocks(data.history, checks, wide ? 48 : 24);
+                const strip = '<div class="wg-strip" role="img" aria-label="' + esc(healthWords(blocks, wide ? 48 : 24, data.history, checks)) + '">' + blocks
                     .map((b) => '<i class="health-h-' + b.tone + '" data-tip="' + esc(b.tip) + '"></i>').join('') + '</div>';
                 const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing' + (troubled ? ', ' + troubled + (troubled === 1 ? ' needs' : ' need') + ' a look' : '') + (without ? ', ' + without + ' more gave no result' : '') + '</div>';
                 if (it.size === 'S') return lead + '<div class="wg-fill is-strip">' + strip + '</div>';
@@ -733,7 +800,8 @@ const dashboardWidgets = (function () {
                     '<div class="wg-day-x"><span>24 h ago</span><span>now</span></div></div></div>';
             }
         },
-        // when the next automatic archive of old visitor data runs, and what the archives hold
+        // when the next automatic archive of old visitor data runs, and what the archives hold. word and note: when it runs now, does not
+        // work, is overdue or is not known, in the words of the server (automaticState.js)
         archive: {
             icon: 'archive', tone: 'violet', page: 'visitor-archive', needs: () => ['archive'],
             render: (it) => {
@@ -741,11 +809,11 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The visitor data archive');
                 const data = got('archive').value, auto = data.automatic || {}, totals = data.totals || {}, due = Date.parse(auto.nextDueAt || '');
                 const days = Number.isNaN(due) ? null : Math.max(0, Math.ceil((due - Date.now()) / 86400000));
-                const head = !auto.enabled ? word('Switched off') : days === null ? word('Not planned') : days === 0 ? word('Today') : value(days, days === 1 ? 'day' : 'days');
-                const lead = head + '<div class="wg-note">' + (!auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : auto.waitsForClock ? 'to the next archive, at the earliest' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
+                const head = auto.word ? word(auto.word) : !auto.enabled ? word('Switched off') : days === null ? word('Not planned') : days === 0 ? word('Today') : value(days, days === 1 ? 'day' : 'days');
+                const lead = head + '<div class="wg-note">' + (auto.word ? esc(auto.note) : !auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : auto.waitsForClock ? 'to the next archive, at the earliest' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
                 if (it.size === 'S') return lead;
                 // files on a drive that did not answer are not counted as kept, so 0 or their size would not be true then
-                const files = (n, what) => '<div><strong data-count="' + n + '">' + num(n) + '</strong><span>' + (n === 1 ? 'file' : 'files') + what + '</span></div>', kept = count(totals.files), unchecked = count(totals.unchecked);
+                const files = (n, what) => '<div><strong>' + num(n) + '</strong><span>' + (n === 1 ? 'file' : 'files') + what + '</span></div>', kept = count(totals.files), unchecked = count(totals.unchecked);
                 return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-stats is-one">' + (kept || !unchecked ? files(kept, ' kept') : '') +
                     (unchecked ? files(unchecked, ' not checked') : '<div><strong>' + esc(bytes(totals.bytes)) + '</strong><span>on the disk</span></div>') + '</div></div></div>';
             }
@@ -799,23 +867,11 @@ const dashboardWidgets = (function () {
         return '<div class="wg-top' + under + '"><span class="wg-glyph">' + icon(T.icon, 15) + '</span><span class="wg-label" title="' + esc(name) + '">' + esc(name) + '</span>' + (end ?'<span class="wg-top-end">' + end + '</span>' : '') + '</div><div class="wg-body">' + body + '</div>';
     }
 
-    // the big numbers count up from 0 when they arrive
-    function countUp(root) {
-        if (reduce) return;
-        root.querySelectorAll('[data-count]').forEach((el) => {
-            const end = Number(el.dataset.count), node = el.firstChild, start = performance.now();
-            if (!end || !node) return;
-            (function tick(now) {
-                const k = Math.min(1, (now - start) / 750);
-                node.nodeValue = Math.round(end * (1 - Math.pow(1 - k, 3))).toLocaleString();
-                if (k < 1) requestAnimationFrame(tick);
-            }(start));
-        });
-    }
-
     return {
-        types: TYPES, html: html, load: load, countUp: countUp, needsCount: needsCount, answer: answer, rangeOf: rangeOf,
+        types: TYPES, html: html, load: load, needsCount: needsCount, answer: answer, rangeOf: rangeOf,
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
+        // whether everything a widget shows has been answered, also with an error
+        answered: (it) => TYPES[it.type].needs(it).every((name) => got(name).status !== 'loading'),
         onChange: (fn) => { changed = fn; },
         signOff: (said) => { signOff = said; changed('signOff', true); },
         // how long ago an entry last came back, and whether a load was answered 401. Infinity before its first load and

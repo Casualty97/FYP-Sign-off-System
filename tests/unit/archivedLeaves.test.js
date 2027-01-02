@@ -164,7 +164,7 @@ test('finding the VIP leaves among some rows: the SQL compares no name, the rule
         if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
     }
     assert.equal(leaves.vipKeptText(0), '');
-    assert.equal(leaves.vipKeptText(1), '1 VIP leaf was kept: a VIP leaf stays on the tree. To delete one, take the name off the VIP list first.');
+    assert.equal(leaves.vipKeptText(1), '1 VIP leaf was kept: a VIP leaf stays on the tree. To delete one, use the bin in its row, or take the name off the VIP list first.');
     assert.match(leaves.vipKeptText(2), /^2 VIP leaves were kept:/);
 });
 
@@ -379,7 +379,7 @@ async function readmeWith(meta) {
         answers: [], likes: [], users: [{ id: 9, name: 'Test Visitor', email_encrypted: null, visit_count: 1, created_at: created, last_visit: created }],
         userTotals: new Map([[9, { total: 1, temporary: 0 }]]), orphanIds: [], lostFound: [], questions: [], options: []
     };
-    const plan = { sources: [], photos: [], missing: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    const plan = { sources: [], photos: [], missing: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
     const selection = writer.buildSelection(raw, plan, {});
     const file = path.join(fs.mkdtempSync(path.join(TMP, 'zip-')), 'archive.zip.partial');
     await writer.writeArchive(selection, {

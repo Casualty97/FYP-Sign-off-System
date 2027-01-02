@@ -132,7 +132,7 @@ async function deleteSelectedArchive() {
     }
     
     // Show confirmation modal
-    const modal = showDeletionConfirmationModal(feedbackIds.length, 'selected');
+    const modal = showDeletionConfirmationModal(feedbackIds.length, 'selected', null, await archiveCopies({ ids: feedbackIds })); // <Jun Kai/> copies
     
     // <Jun Kai/> a refusal (a wrong password) is thrown, so the window shows it and stays open for another try
     modal.onconfirm = async (password) => {
@@ -155,7 +155,7 @@ async function deleteSelectedArchive() {
             throw new Error(data.error || `The server answered with status ${response.status}. Load the page again to see whether the records are still there.`); // <Jun Kai/>
         }
         // <Jun Kai start> the server's sentence when a VIP leaf was kept
-        archiveView.say(`Deleted ${data.deletedCount} record(s)${data.vipNote ? `. ${data.vipNote}` : ''}.${data.photoNote ? ` ${data.photoNote}` : ''}`, Boolean(data.photoNote)); // <Jun Kai/> a status line, not an alert box
+        archiveView.say(`Deleted ${data.deletedCount} record(s)${data.vipNote ? `. ${data.vipNote}` : '.'}${data.photoNote ? ` ${data.photoNote}` : ''}`, Boolean(data.photoNote)); // <Jun Kai/> a status line, not an alert box
         // <Jun Kai end>
 
         // Uncheck select-all
@@ -186,7 +186,7 @@ async function bulkDeleteByDate() {
     
     // Show confirmation modal
     const day = dateInput.value; // <Jun Kai/> the day the window names is the day that is sent
-    const modal = showDeletionConfirmationModal(count, 'date', day);
+    const modal = showDeletionConfirmationModal(count, 'date', day, await archiveCopies({ before: day })); // <Jun Kai/> copies
     
     // <Jun Kai/> a refusal (a wrong password) is thrown, so the window shows it and stays open for another try
     modal.onconfirm = async (password) => {
@@ -210,7 +210,7 @@ async function bulkDeleteByDate() {
             throw new Error(data.error || `The server answered with status ${response.status}. Load the page again to see whether the records are still there.`); // <Jun Kai/>
         }
         // <Jun Kai start> with the server's sentence when a VIP leaf was kept
-        archiveView.say(`Deleted ${data.deletedCount} record(s) and ${data.photosDeleted} photo(s)${data.vipNote ? `. ${data.vipNote}` : ''}.${data.photoNote ? ` ${data.photoNote}` : ''}`, Boolean(data.photoNote)); // <Jun Kai/>
+        archiveView.say(`Deleted ${data.deletedCount} record(s) and ${data.photosDeleted} photo(s)${data.vipNote ? `. ${data.vipNote}` : '.'}${data.photoNote ? ` ${data.photoNote}` : ''}`, Boolean(data.photoNote)); // <Jun Kai/>
         closeArchiveDeletePanel(false); // <Jun Kai/> the window gives the focus back itself
         // <Jun Kai end>
 
@@ -237,7 +237,8 @@ async function bulkDeleteByDate() {
 // window (a toast would sit under it), and a refusal from the server, such as a wrong password, leaves the window open
 // for another try. While the deletion runs, Cancel, Escape and a second click do nothing. It returns { onconfirm } as
 // before: the caller sets onconfirm to an async function that throws when the records were not deleted.
-function showDeletionConfirmationModal(count, type, date = null) {
+// copies: the sentence about archive files that can still hold these visitors (archiveCopies in feedbackDeletion.js), or ''
+function showDeletionConfirmationModal(count, type, date = null, copies = '') {
     document.getElementById('archive-delete-dialog')?.remove();
     const plural = count !== 1;
     // the month as a word: 10/1/2026 reads as two different days
@@ -264,6 +265,7 @@ function showDeletionConfirmationModal(count, type, date = null) {
                     <li>Their photos on this PC</li>
                     <li>Visitor records that no other feedback uses</li>
                 </ul>
+                <p class="archive-delete-copies" hidden></p>
             </div>
             <label class="ui-check archive-delete-backup"><input type="checkbox" id="backup-confirm"><span>I have a copy, or no copy is needed</span></label>
             <input type="text" class="va-username" autocomplete="username" tabindex="-1" aria-hidden="true" hidden>
@@ -281,6 +283,8 @@ function showDeletionConfirmationModal(count, type, date = null) {
     dialog.querySelector('h3').textContent = type === 'date'
         ? `Delete ${count} archived record${plural ? 's' : ''} from before ${when}?`
         : `Delete ${count} selected record${plural ? 's' : ''}?`;
+
+    if (copies) Object.assign(dialog.querySelector('.archive-delete-copies'), { textContent: copies, hidden: false });
 
     const form = dialog.querySelector('form');
     const passwordInput = dialog.querySelector('#delete-password');

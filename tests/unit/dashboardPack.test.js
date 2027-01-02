@@ -24,6 +24,34 @@ test('the sizes are the ones the server checks a layout against', () => {
     assert.deepEqual(board.SIZES, catalogue.SIZES);
 });
 
+test('an arrow key goes to the nearest place in its direction, never the other way, and the order is the one of a drag to there', () => {
+    let seed = 7;
+    const next = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+    const boards = [STANDARD, ...Array.from({ length: 60 }, () => Array.from({ length: 2 + next(14) }, (_, i) => ({ id: 'w' + i, size: ['S', 'S', 'M', 'M', 'L', 'XL'][next(6)] })))];
+    const ahead = { left: (a, b) => a.c - b.c, right: (a, b) => b.c - a.c, up: (a, b) => a.r - b.r, down: (a, b) => b.r - a.r };
+    let steps = 0;
+    for (const width of [360, 700, 1118, 2000]) for (const list of boards) for (const { id } of list) {
+        const m = board.metrics(width), slotOf = (order) => board.pack(order, m.cols).slots.get(id), here = slotOf(list), rest = list.filter((it) => it.id !== id), held = list.find((it) => it.id === id);
+        const places = Array.from({ length: list.length }, (_, k) => slotOf(rest.slice(0, k).concat(held, rest.slice(k))));
+        for (const way of Object.keys(ahead)) {
+            const beside = (s) => way === 'up' || way === 'down' || (s.r < here.r + here.h && here.r < s.r + s.h), there = places.filter((s) => ahead[way](here, s) > 0 && beside(s)), order = board.step(list, id, way, m);
+            if (!there.length) { assert.equal(order, null); continue; }
+            const now = slotOf(order), to = board.px(now, m);
+            assert.ok(ahead[way](here, now) > 0 && beside(now), `${id} ${way}`);
+            if (way === 'left' || way === 'right') assert.equal(ahead[way](here, now), Math.min(...there.map((s) => ahead[way](here, s))), 'the nearest one');
+            assert.deepEqual(order, board.reorder(list, id, to.x + to.w / 2, to.y + to.h / 2, m));
+            assert.deepEqual(order.map((it) => it.id).sort(), list.map((it) => it.id).sort());
+            steps += 1;
+        }
+    }
+    assert.ok(steps > 2000, String(steps));
+    // under a widget the same columns come first, although a place further to the left is one row nearer
+    const m = board.metrics(1118), tall = items('a:S', 'b:S', 'c:S', 'd:XL', 'e:L');
+    assert.equal(cells(board.step(tall, 'c', 'down', m), 6).find((cell) => cell.startsWith('c')), 'c:2,2,1,1');
+    assert.equal(board.step(items('a:S'), 'a', 'right', m), null);
+    assert.equal(board.step(tall, 'gone', 'right', m), null);
+});
+
 test('a board has 6 columns, 4 on a narrow screen and 2 on a phone, with a 16 px gap', () => {
     assert.deepEqual(board.metrics(1118), { W: 1118, cols: 6, cell: (1118 - 5 * 16) / 6 });
     assert.equal(board.metrics(2238).cols, 8);

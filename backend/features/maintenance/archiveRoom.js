@@ -75,11 +75,13 @@ function withDisk(value, disk, now) {
     };
 }
 
+const disk = () => require('../archive/silentDrive').disk; // each call to an archive drive takes its turn there
+
 async function nearestExisting(dir) {
     let current = dir;
     for (;;) {
         try {
-            await fs.promises.stat(current);
+            await disk().stat(current);
             return current;
         } catch {
             const parent = path.dirname(current);
@@ -94,7 +96,7 @@ async function onProjectDrive(folder, defaultFolder) {
     try {
         const target = path.resolve(typeof folder === 'string' && folder.trim() ? folder.trim() : defaultFolder);
         // in the lane of its drive, so a drive that hangs holds one thread of the server and not one more for this page
-        const a = await require('../archive/folderTest').inTime(target, async () => { const dir = await nearestExisting(target); return dir && fs.promises.stat(dir); });
+        const a = await require('../archive/folderTest').inTime(target, async () => { const dir = await nearestExisting(target); return dir && disk().stat(dir); });
         const b = await fs.promises.stat(paths.ROOT);
         if (!a || !a.dev || !b.dev) return null;
         return a.dev === b.dev;

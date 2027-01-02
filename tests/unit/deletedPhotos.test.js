@@ -193,6 +193,7 @@ test('a photo on another PC is told without asking its disk, because that can ha
     const asked = [];
     t.mock.method(fs, 'existsSync', (file) => { asked.push(file); return false; });
     for (const name of ['access', 'unlink']) t.mock.method(fs.promises, name, async (file) => { asked.push(file); });
+    t.mock.method(fs.promises, 'lstat', async (file) => { asked.push(file); throw errorOf('ENOENT'); });
     for (const stored of ['\\\\old-pc\\kiosk\\photos\\Mei_9.png', '//old-pc/kiosk/photos/Mei_9.png']) {
         const photos = photosOfDeleted([{ id: 7, photo_path: stored }]);
         await photos.finish(query);
@@ -262,6 +263,57 @@ test('when the note cannot be saved, only the answer names the photos that someb
     assert.doesNotMatch(said, /Mei/);
 });
 
+// ---- the photo folder is another one at the next try
+const DAY = 24 * 60 * 60 * 1000;
+const swap = () => { fs.renameSync(upload('photos'), upload('photos-elsewhere')); fs.mkdirSync(upload('photos')); };
+const moment = () => new Promise((resolve) => setTimeout(resolve, 30)); // the folder before, the note and the new folder each have another time
+// a photo that is held when its record goes, so it is noted
+async function heldPhoto() {
+    await moment();
+    makeStuck(RAW);
+    await gone(RAW);
+    makeFree(RAW);
+    await moment();
+}
+test('a noted photo is not forgotten while its folder is a new one: it goes when it is back', async () => {
+    await heldPhoto();
+    swap();
+    for (let run = 0; run < 2; run++) assert.deepEqual([await tryAgain(query), noted()], [{ deleted: 0, left: 1 }, [RAW]]);
+    db.before = () => errorOf('ECONNREFUSED'); // the same while the database gives no answer
+    await tryAgain(query);
+    db.before = () => null;
+    assert.deepEqual(noted(), [RAW]);
+    fs.copyFileSync(upload('photos-elsewhere/Mei_Lin_kiosk_1.png'), upload(RAW));
+    assert.deepEqual([await tryAgain(query), isThere(RAW), noted()], [{ deleted: 1, left: 0 }, false, []]);
+});
+
+test('a folder that was made in the same moment as the note is not a new one', async (t) => {
+    const stat = fs.statSync, now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    t.mock.method(fs, 'statSync', (...asked) => Object.assign(stat(...asked), { birthtimeMs: now + 0.6 })); // the disk knows parts of a millisecond, the note does not
+    photosOfDeleted([ROW]);
+    for (const stored of [RAW, DONE]) fs.unlinkSync(upload(stored)); // by the other server
+    assert.deepEqual([await tryAgain(query), notes().length], [{ deleted: 0, left: 0 }, 0]);
+});
+
+test('a note always ends: the right folder without the photo, or 90 days after the new folder was made', async (t) => {
+    await heldPhoto();
+    swap();
+    fs.unlinkSync(upload('photos-elsewhere/Mei_Lin_kiosk_1.png'));
+    await tryAgain(query);
+    fs.rmdirSync(upload('photos'));
+    fs.renameSync(upload('photos-elsewhere'), upload('photos'));
+    assert.deepEqual([await tryAgain(query), noted()], [{ deleted: 0, left: 0 }, []], 'the folder of before is back, and the photo is not in it');
+    put(RAW);
+    await heldPhoto();
+    swap();
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now + 89 * DAY);
+    assert.deepEqual([(await tryAgain(query)).left, noted()], [1, [RAW]]);
+    t.mock.method(Date, 'now', () => now + 91 * DAY);
+    assert.deepEqual([(await tryAgain(query)).left, noted()], [0, []]);
+});
+
 test('no folder of notes is quiet, and a folder that cannot be read is told', async (t) => {
     const failed = () => printed.filter(({ text }) => /1 step stopped with an error/.test(text)).length;
     await cleanupExpiredData();
@@ -301,13 +353,19 @@ test('more photos than one question or one round takes', async () => {
 });
 
 test('the visitor archive notes and tells a photo that stays, and its history never shows the name', async () => {
-    const sources = [{ table: 'feedback', id: 7, column: 'photo_path', path: RAW }, { table: 'lost_found_reports', id: 2, column: 'item_photo_path', path: 'lost-found/Mei_Lin_keys.png' }];
+    const photoSources = [{ table: 'feedback', id: 7, column: 'photo_path', path: RAW, file: RAW, entry: 'photos/feedback/7-raw.png' }, { table: 'lost_found_reports', id: 2, column: 'item_photo_path', path: 'lost-found/Mei_Lin_keys.png', file: 'lost-found/Mei_Lin_keys.png', entry: 'photos/lost-found/2.png' }];
+    const manifest = { photoSources, missingPhotos: [], entries: { 'photos/feedback/7-raw.png': {}, 'photos/lost-found/2.png': {} } };
     put('lost-found/Mei_Lin_keys.png');
     makeStuck(RAW);
-    assert.match((await runner.cleanUp(sources, [])).replace(/^The records were deleted, but /, ''), STUCK);
+    // the photos only go beside the finished file of the archive (finishedFile.js)
+    const zip = path.join(paths.DATA, 'finished.zip');
+    fs.mkdirSync(paths.DATA, { recursive: true });
+    fs.writeFileSync(zip, 'zip');
+    const mark = await require('../../backend/features/archive/finishedFile').readAgain({ file: zip, size: 3, sha256: require('node:crypto').createHash('sha256').update('zip').digest('hex') });
+    assert.match((await runner.cleanUp(manifest, [], mark)).replace(/^The records were deleted, but /, ''), STUCK);
     assert.deepEqual([noted(), isThere('lost-found/Mei_Lin_keys.png')], [[RAW], false]);
     makeFree(RAW);
-    assert.equal(await runner.cleanUp(sources, []), null);
+    assert.equal(await runner.cleanUp(manifest, [], mark), null);
     assert.equal(isThere(RAW), false);
 
     let saved;

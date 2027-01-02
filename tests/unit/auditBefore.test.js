@@ -58,7 +58,7 @@ async function deletion(action, { atCommit, atPhotos, fail = () => null, commit 
         if (/LIMIT 1 FOR SHARE NOWAIT$/.test(text) || (/visitor_save_gate/.test(text) && /^SELECT/.test(text))) return [];
         if (/^SELECT role FROM admin_users/.test(text)) return [{ role: 'system_admin' }];
         if (/^SELECT password_hash FROM admin_users/.test(text)) return [{ password_hash: HASH }];
-        if (/^SELECT \w+ AS path FROM/.test(text)) { if (atPhotos) atPhotos(dir); return []; }
+        if (/^SELECT \w+ AS path, id, created_at FROM/.test(text)) { if (atPhotos) atPhotos(dir); return []; }
         if (/^SELECT .* FROM feedback/.test(text) && !/COUNT/.test(text)) return [feedback];
         if (/^SELECT id FROM users WHERE id IN/.test(text)) return [];
         if (/^SELECT name FROM vip_management/.test(text) || /^SELECT f\.id, f\.data_retention/.test(text) || /FROM feedback_answers/.test(text)) return [];

@@ -70,6 +70,28 @@ function Open-RestartWindow([string]$R) {
     & (Get-Node $R) (Join-Path $R 'app\scripts\install\wait-ready.js') 3000 120 | Out-Null
     return ($LASTEXITCODE -eq 0)
 }
+# Another program that has a file of a folder open, from the moment that $Since is there until the installer has said that it
+# waits for that folder, and three seconds more. The log of a new install lies in the kiosk's folder, the one of an update in TEMP
+function Start-FileHolder([string]$File, [string]$Since) {
+    $code = @"
+while (-not [IO.File]::Exists('$Since')) { Start-Sleep -Milliseconds 100 }
+`$open = [IO.File]::Open('$File', 'Open', 'Read', 'ReadWrite, Delete')
+for (`$i = 0; `$i -lt 600; `$i++) {
+    if (@(Get-ChildItem '$Root\data\logs', '$env:TEMP\rp-xperience-kiosk' -Filter *.log -ErrorAction SilentlyContinue | Select-String -SimpleMatch 'waiting until $(Split-Path $File -Parent) can').Count) { break }
+    Start-Sleep -Seconds 1
+}
+Start-Sleep -Seconds 3
+`$open.Dispose()
+"@
+    return (Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden)
+}
+function Test-Held([string]$What, $Holder, [string]$File) {
+    if (-not $Holder.HasExited) { Stop-Process -Id $Holder.Id -Force -ErrorAction SilentlyContinue }
+    $log = @(Get-ChildItem (Join-Path $Root 'data\logs'), (Join-Path $env:TEMP 'rp-xperience-kiosk') -Filter *.log -ErrorAction SilentlyContinue | Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch "process $($Holder.Id)) has $File open" -Quiet })
+    $lines = @($log | Get-Content | Where-Object { $_ -like "*waiting until $(Split-Path $File -Parent) can*" -or $_ -like '*it could be moved after*' })
+    $lines | ForEach-Object { Write-Host "     = $_" }
+    Test-That "${What}: the installer waited for the program that had $File open, and named it" ($log.Count -eq 1 -and $lines.Count -eq 2) "$($log.Count) log(s) name it, lines: $lines"
+}
 # A .cmd of the package or the install, run the way a person runs it (PowerShell passes it to cmd.exe)
 function Invoke-Cmd([string]$File, [string[]]$CmdArgs) {
     & $File @CmdArgs 2>&1 | ForEach-Object { Write-Host "     | $_" }
@@ -180,8 +202,10 @@ try {
         $code = Invoke-Ps $getKiosk @('-From', "http://127.0.0.1:8099/$zipName", '-Role', 'WallPC', '-InstallDir', $Root, '-NonInteractive')
         Test-That 'a plain http:// download without -Sha256 is refused (exit 1) before anything is installed' ($code -eq 1 -and -not (Test-Path $Root)) "exit $code"
         $zipSha = ((Get-Content -LiteralPath (Join-Path $Dist "$zipName.sha256") -Raw) -split '\s+')[0]
+        $holder = Start-FileHolder (Join-Path $Root 'app.new\package.json') (Join-Path $Root 'app.new\backend\.env')
         $code = Invoke-Ps $getKiosk @('-From', "http://127.0.0.1:8099/$zipName", '-Sha256', $zipSha, '-Role', 'WallPC', '-InstallDir', $Root, '-NonInteractive')
         Test-That 'the one command install finishes (exit 0)' ($code -eq 0) "exit $code"
+        Test-Held 'the one command install' $holder (Join-Path $Root 'app.new\package.json')
         $info = Get-Info $Root
         Test-That 'the install record lists the folder, MySQL, its data, the service, the firewall rule, the app and two shortcuts' (@($info.items).Count -ge 8 -and @($info.items | Where-Object { $_.type -eq 'service' }).Count -eq 1 -and @($info.items | Where-Object { $_.type -eq 'firewall' }).Count -eq 1 -and @($info.items | Where-Object { $_.type -eq 'shortcut' }).Count -eq 2) ($info.items | ForEach-Object { $_.text })
         Test-That 'the record keeps where the package came from (for update.cmd)' ($info.source -eq "http://127.0.0.1:8099/$zipName") $info.source
@@ -249,8 +273,10 @@ try {
         New-Item -ItemType Directory -Path $oldBackup -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $oldBackup 'database.sql') -Value 'the visitors of that day'
         Test-That 'the kiosk runs in a window like the one "Restart application" opens' (Open-RestartWindow $Root) 'did not start'
+        $holder = Start-FileHolder (Join-Path $Root 'app\package.json') (Join-Path $Root 'app\package.json')
         $code = Invoke-Cmd (Join-Path $newer 'update.cmd') @('-InstallDir', $Root, '-NonInteractive')
         Test-That 'the update finishes (exit 0)' ($code -eq 0) "exit $code"
+        Test-Held 'the update' $holder (Join-Path $Root 'app\package.json')
         Test-That 'the record says the newer build' ([int](Get-Info $Root).build -eq $build + 1) (Get-Info $Root).build
         Test-That 'after the update: photo, uploaded picture, visitor row and password are kept' ((Test-Path (Join-Path $Root 'app\uploads\photos\ci-marker.txt')) -and (Test-Path (Join-Path $Root 'app\assets\backgrounds\ci-uploaded.png')) -and (Test-Marker $Root) -and (Get-Login $Root 3000 'systemadmin' 'KIOSK_ADMIN_PASSWORD') -eq '200') 'something is gone'
         $backups = @(Get-ChildItem -LiteralPath (Join-Path $Root 'data\backups') -Directory -ErrorAction SilentlyContinue)

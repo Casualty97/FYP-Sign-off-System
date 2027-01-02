@@ -436,7 +436,9 @@
                             <div class="wg-tiles" id="wg-tiles"></div>
                         </div>
                     </section>
+                    <div class="wg-toast wg-move" id="wg-move" role="group"></div>
                     <div class="wg-toast" id="wg-toast" role="status"></div>
+                    <div class="ui-sr-only" id="wg-live" aria-live="polite"></div>
                     <!-- <Jun Kai end> -->
                 </div>
                 
@@ -619,23 +621,6 @@
                         </footer>
                     </aside>
                     <!-- <Jun Kai end> -->
-                    <!--
-                    <div class="feedback-section">
-                        <div class="chart-card">
-                            <div class="section-header">
-                                <h3>Feedback Trend</h3>
-                                <div class="chart-controls">
-                                    <button class="chart-control-btn active" onclick="updateChartRange('week')">Week</button>
-                                    <button class="chart-control-btn" onclick="updateChartRange('month')">Month</button>
-                                    <button class="chart-control-btn" onclick="updateChartRange('year')">Year</button>
-                                </div>
-                            </div>
-
-                            <div class="chart-container">
-                                <canvas id="feedbackTrendChart"></canvas>
-                            </div>
-                        </div>
-                    </div>-->
                 </div>
                 <!-- Digital Tree Page (DONE BY PRETI)-->
                 <div id="digital-tree-page" class="page">
@@ -673,7 +658,7 @@
                                     <div class="dt-facts">
                                         <div><span class="ui-fact-label">Leaves</span><span class="ui-fact-value" id="tree-count">0</span><span class="ui-fact-hint">one for each visit</span></div>
                                         <div><span class="ui-fact-label">Golden</span><span class="ui-fact-value" id="dt-vip-leaves">0</span><span class="ui-fact-hint">leaves of VIPs</span></div>
-                                        <div><span class="ui-fact-label">Names hidden</span><span class="ui-fact-value" id="dt-hidden-names">0</span><span class="ui-fact-hint">no consent to show</span></div>
+                                        <div><span class="ui-fact-label">Names hidden</span><span class="ui-fact-value" id="dt-hidden-names">0</span><span class="ui-fact-hint">not kept long term</span></div>
                                     </div>
                                     <p class="ui-help dt-wall-help">Open the tree shows it in this browser. The wall screen itself opens http://localhost:3003/tree on the server PC, and only that page is watched on Maintenance.</p> <!-- <Jun Kai/> trace/wallWatch.js -->
                                 </div>
@@ -864,10 +849,10 @@
                                 <div id="autoThresholdsContainer" style="margin-top: 16px; padding: 12px; background: #f8fafc; border-radius: 8px;">
                                     <div style="font-weight:600; margin-bottom:12px;">Leaf count thresholds for automatic stage</div>
                                     <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px,1fr)); gap:12px;">
-                                        <div><label>Stage 1 (Early Growth) min leaves:</label> <input type="number" id="threshold-stage1" min="0" step="1" value="1" style="width:100px;"></div>
-                                        <div><label>Stage 2 (Young Canopy) min leaves:</label> <input type="number" id="threshold-stage2" min="0" step="1" value="10" style="width:100px;"></div>
-                                        <div><label>Stage 3 (Mature Canopy) min leaves:</label> <input type="number" id="threshold-stage3" min="0" step="1" value="25" style="width:100px;"></div>
-                                        <div><label>Stage 4 (Full Canopy) min leaves:</label> <input type="number" id="threshold-stage4" min="0" step="1" value="50" style="width:100px;"></div>
+                                        <div><label for="threshold-stage1">Stage 1 (Early Growth) min leaves:</label> <input type="number" id="threshold-stage1" min="0" step="1" value="1" style="width:100px;"></div>
+                                        <div><label for="threshold-stage2">Stage 2 (Young Canopy) min leaves:</label> <input type="number" id="threshold-stage2" min="0" step="1" value="10" style="width:100px;"></div>
+                                        <div><label for="threshold-stage3">Stage 3 (Mature Canopy) min leaves:</label> <input type="number" id="threshold-stage3" min="0" step="1" value="25" style="width:100px;"></div>
+                                        <div><label for="threshold-stage4">Stage 4 (Full Canopy) min leaves:</label> <input type="number" id="threshold-stage4" min="0" step="1" value="50" style="width:100px;"></div>
                                     </div>
                                     <p style="font-size:12px; color:#64748b; margin-top:8px;">Current leaf count: <span id="currentLeafCount">—</span> → automatic stage: <strong id="autoStagePreview">—</strong></p>
                                 </div>
@@ -1050,7 +1035,7 @@
                                 <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:16px 24px;">
                                     <!-- Background opacity -->
                                     <div>
-                                        <label>Background Opacity</label>
+                                        <label for="param-titleOpacity">Background Opacity</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="range"
@@ -1066,7 +1051,7 @@
                                     </div>
                                     <!-- Blur -->
                                     <div>
-                                        <label>Blur Amount (px)</label>
+                                        <label for="param-titleBlur">Blur Amount (px)</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="range" id="param-titleBlur" min="0" max="25" step="1" value="6" oninput="document.getElementById('param-titleBlurValue').textContent=this.value + 'px'">
@@ -1076,7 +1061,7 @@
 
                                     <!-- Border Radius -->
                                     <div>
-                                        <label>Border Radius (px)</label>
+                                        <label for="param-titleRadius">Border Radius (px)</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="range"
@@ -1093,7 +1078,7 @@
 
                                     <!-- Horizontal Padding -->
                                     <div>
-                                        <label>Horizontal Padding (px)</label>
+                                        <label for="param-titlePaddingX">Horizontal Padding (px)</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="number"
@@ -1108,7 +1093,7 @@
 
                                     <!-- Vertical Padding -->
                                     <div>
-                                        <label>Vertical Padding (px)</label>
+                                        <label for="param-titlePaddingY">Vertical Padding (px)</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="number"
@@ -1123,7 +1108,7 @@
 
                                     <!-- Position -->
                                     <div>
-                                        <label style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
+                                        <label for="param-titlePosition" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
                                             Position
                                         </label>
                                         <select id="param-titlePosition" style="width:100%; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
@@ -1139,7 +1124,7 @@
 
                                     <!-- Title Text -->
                                     <div style="grid-column: 1 / -1;"> <!-- spans full width -->
-                                        <label style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
+                                        <label for="param-titleText" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
                                             Title Text
                                         </label>
                                         <input type="text" id="param-titleText" value="🌳 RP Xperience Centre Digital Tree"
@@ -1148,7 +1133,7 @@
 
                                     <!-- Subtitle Text -->
                                     <div style="grid-column: 1 / -1;">
-                                        <label style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
+                                        <label for="param-subtitleText" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
                                             Subtitle Text
                                         </label>
                                         <input type="text" id="param-subtitleText" value="Growing with every visitor's contribution this year"
@@ -2493,7 +2478,7 @@
                     <div class="ui-page-header">
                         <div>
                             <h2>Archived Feedback</h2>
-                            <p>Feedback older than the auto-archive period (Kiosk Settings). After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
+                            <p>Feedback that moved here by the rule under Auto move to Archived Feedback in Kiosk Settings. After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
                         </div>
                         <span id="archive-deletion-controls" hidden><button type="button" class="ui-btn ui-btn-danger" onclick="openArchiveDeletePanel()"><span data-fb-icon="trash"></span>Delete by date</button></span>
                     </div>
@@ -2952,12 +2937,12 @@
                             <div class="ui-card-header">
                                 <div>
                                     <h3>Preview</h3>
-                                    <p id="theme-preview-for">Admin overall theme. Changes show here before you save.</p>
+                                    <p id="theme-preview-for">Admin Overall Theme. Changes show here before you save. Fields marked "Not in the preview" do not. Colours that are hard to read can be left out.</p>
                                 </div>
                             </div>
                             <div class="ui-card-body">
                                 <div class="theme-preview" id="theme-preview" aria-hidden="true">
-                                    <div class="theme-preview-header"><span>ESG Centre Sign-Off</span><i></i></div>
+                                    <div class="theme-preview-header"><span>RP Xperience Centre</span><i></i></div>
                                     <div class="theme-preview-main">
                                         <div class="theme-preview-nav"><b>Dashboard</b><span>Feedback</span><span>Tree</span><span>Pledges</span></div>
                                         <div class="theme-preview-page">
@@ -2966,6 +2951,9 @@
                                             <div class="theme-preview-card">
                                                 <div class="theme-preview-card-title">Sample card title</div>
                                                 <div class="theme-preview-text">This is sample text to preview the theme colours.</div>
+                                                <!-- <Jun Kai/> these two show once a colour is picked for them -->
+                                                <div class="theme-preview-item is-hover">Row under the mouse</div>
+                                                <div class="theme-preview-item is-open">Open row</div>
                                                 <div class="theme-preview-buttons"><span class="theme-preview-btn">Primary button</span><span class="theme-preview-btn is-second">Secondary</span></div>
                                             </div>
                                         </div>
@@ -3134,7 +3122,7 @@
                                 <div class="be-card-sub">With a sample visitor</div>
                             </div>
                             <div class="be-card-body">
-                                <div class="be-mail" id="be-preview" aria-live="polite">
+                                <div class="be-mail" id="be-preview">
                                     <div class="be-mail-kicker">Republic Polytechnic · RP Xperience Centre</div>
                                     <div class="be-mail-subject" id="be-preview-subject"></div>
                                     <div class="be-mail-text">Dear Alex,</div>
@@ -3735,12 +3723,12 @@
                                 </div>
                             </section>
 
-                            <!-- Behind the scenes: Auto archive (Done by Caeden) -->
-                            <section class="ui-card pa-group" id="pa-group-archive" data-pa-group="archive" data-pa-name="Auto archive" hidden>
-                                <div class="ui-card-header"><div><h3>Behind the scenes: Auto archive</h3><p>When feedback moves from Feedback into Archived Feedback, counted from each submission date.</p></div></div>
+                            <!-- Behind the scenes: Auto move to Archived Feedback (Done by Caeden) -->
+                            <section class="ui-card pa-group" id="pa-group-archive" data-pa-group="archive" data-pa-name="Auto move to Archived Feedback" hidden>
+                                <div class="ui-card-header"><div><h3>Behind the scenes: Auto move to Archived Feedback</h3><p>Which feedback moves from Feedback into Archived Feedback: by its age, or all but the newest.</p></div></div>
                                 <div class="ui-card-body" id="archive-tab">
                                     <div class="pa-settings">
-                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Auto archive</strong><small>Move feedback into Archived Feedback by itself after the chosen age</small></span><span class="ui-switch"><input type="checkbox" id="archive-autoArchiveEnabled"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Auto move to Archived Feedback</strong><small>Move feedback into Archived Feedback by itself once a day, by the rule below</small></span><span class="ui-switch"><input type="checkbox" id="archive-autoArchiveEnabled"><span class="ui-switch-track"></span></span></label>
                                     </div>
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field">
@@ -3753,12 +3741,12 @@
                                                 <option value="180">6 months</option>
                                                 <option value="365">1 year</option>
                                             </select>
-                                            <span class="ui-help">For example, 1 month archives feedback 1 month after its submission date</span>
+                                            <span class="ui-help">Counts only while &quot;Keep the latest&quot; is 0. With 1 month, feedback moves 1 month after its submission date.</span>
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="archive-keepRecentFeedbackCount">Keep the latest active feedback</label>
                                             <input type="number" id="archive-keepRecentFeedbackCount" class="ui-input" min="0" max="100000" step="1" placeholder="0">
-                                            <span class="ui-help">0 turns this rule off. Otherwise older feedback is archived so only the newest number stays in Feedback.</span>
+                                            <span class="ui-help">0 turns this rule off. With 10, the newest 10 stay in Feedback, however old they are, and all others move, also the ones that are younger than the chosen age.</span>
                                         </div>
                                     </div>
                                     <button type="button" class="ui-btn ui-btn-secondary pa-inline-btn" onclick="runConfiguredArchiveNow()"><span data-fb-icon="archive"></span>Run archive update now</button>
@@ -3867,7 +3855,7 @@
                         <div class="ui-card-body pa-behind-list">
                             <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="look" aria-controls="pa-group-look" onclick="showParameterStep('look', true)"><span data-fb-icon="droplet"></span>Backgrounds &amp; look<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
                             <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="campaign" aria-controls="pa-group-campaign" onclick="showParameterStep('campaign', true)"><span data-fb-icon="star"></span>Smart campaign mode<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
-                            <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="archive" aria-controls="pa-group-archive" onclick="showParameterStep('archive', true)"><span data-fb-icon="archive"></span>Auto archive<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                            <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="archive" aria-controls="pa-group-archive" onclick="showParameterStep('archive', true)"><span data-fb-icon="archive"></span>Auto move to Archived Feedback<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
                         </div>
                     </section>
 
@@ -3914,9 +3902,9 @@
                                         <!-- quick picks fill the field, Save stores it (countdown.js pickTimerCountdown) -->
                                         <div class="ui-quick" id="timer-quick" role="group" aria-label="Quick picks">
                                             <button type="button" data-seconds="0" aria-pressed="false" onclick="pickTimerCountdown(0)">Off</button>
-                                            <button type="button" data-seconds="3" aria-pressed="false" aria-label="3 seconds" onclick="pickTimerCountdown(3)">3 s</button>
-                                            <button type="button" data-seconds="5" aria-pressed="false" aria-label="5 seconds" onclick="pickTimerCountdown(5)">5 s</button>
-                                            <button type="button" data-seconds="10" aria-pressed="false" aria-label="10 seconds" onclick="pickTimerCountdown(10)">10 s</button>
+                                            <button type="button" data-seconds="3" aria-pressed="false" onclick="pickTimerCountdown(3)">3 s</button>
+                                            <button type="button" data-seconds="5" aria-pressed="false" onclick="pickTimerCountdown(5)">5 s</button>
+                                            <button type="button" data-seconds="10" aria-pressed="false" onclick="pickTimerCountdown(10)">10 s</button>
                                         </div>
                                     </div>
                                     <span class="ui-help">Whole numbers from 0 to 30. 0 switches the countdown off.</span>
@@ -3978,11 +3966,13 @@
                     </div>
                     <!-- <Jun Kai end> -->
                     <!-- <Jun Kai start> -->
-                    <div class="ui-card health-status" id="health-status" role="status" aria-live="polite">
+                    <!-- only the two lines of words are read aloud: the time beside them changes with every answer -->
+                    <div class="ui-card health-status" id="health-status">
                         <div class="health-status-mark" id="health-status-mark"></div>
-                        <div>
+                        <div role="status">
                             <div class="health-status-line" id="health-status-line">Running the checks</div>
                             <div class="health-status-sub" id="health-summary-text">The page shows each result as it comes in.</div>
+                            <span class="ui-sr-only" id="health-status-names"></span>
                         </div>
                         <div class="health-status-counts" id="health-status-counts"></div>
                         <span class="health-status-time" id="health-checked-at"></span>
@@ -4108,6 +4098,7 @@
                             <button type="button" class="mt-alerts-btn" id="mt-gear" onclick="openIncidentSettings()" aria-haspopup="dialog" aria-label="Detection settings" title="Detection settings" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
                             <button type="button" class="ui-btn ui-btn-secondary" id="mt-find" aria-haspopup="dialog">Find a sign off</button>
                             <button type="button" class="ui-btn ui-btn-primary" id="mt-check">Check now</button>
+                            <span class="ui-sr-only" id="mt-check-say" role="status"></span>
                         </div>
                     </div>
                     <!-- the answer first: one sentence, the five steps of a sign off and, when something is wrong, the next step under them -->
@@ -5082,10 +5073,19 @@
                                 </div>
                                 <div class="va-result" id="va-run-result" hidden></div>
                             </div>
+                            <!-- <Jun Kai start> why the button below is off -->
+                            <div class="va-view-alert" id="va-run-blocked" hidden>
+                                <div>
+                                    <span id="va-run-blocked-text" role="status"></span>
+                                    <label class="ui-check" id="va-run-gone-line" hidden><input type="checkbox" id="va-run-gone"><span id="va-run-gone-text"></span></label>
+                                </div>
+                                <button type="button" class="ui-btn ui-btn-secondary" id="va-run-again" onclick="vaQueuePreview(0)">Check again</button>
+                            </div>
+                            <!-- <Jun Kai end> -->
                             <div class="va-dialog-foot">
                                 <button type="button" class="ui-btn ui-btn-secondary" id="va-run-view" onclick="vaViewResult()" hidden>View records</button>
                                 <button type="button" class="ui-btn ui-btn-secondary" id="va-run-cancel" onclick="vaCloseDialog('va-archive-dialog')">Cancel</button>
-                                <button type="submit" class="ui-btn ui-btn-danger" id="va-run-submit" disabled>Archive and delete</button>
+                                <button type="submit" class="ui-btn ui-btn-danger" id="va-run-submit" aria-describedby="va-run-blocked-text" disabled>Archive and delete</button>
                             </div>
                             <div class="ui-sr-only va-announce" id="va-archive-announce" aria-live="polite"></div>
                         </form>
@@ -5402,7 +5402,7 @@
                                             <button type="button" class="hw-seg-btn" data-filter="schedule" aria-pressed="false" onclick="setScheduleHistoryFilter('schedule')">Schedule</button>
                                         </div>
                                     </div>
-                                    <ul class="ui-events" id="automation-events" aria-live="polite">
+                                    <ul class="ui-events" id="automation-events">
                                         <li class="ui-empty">Loading the history</li>
                                     </ul>
                                     <div class="schedule-history-more" id="schedule-history-more" hidden>

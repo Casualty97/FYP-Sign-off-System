@@ -183,7 +183,7 @@ function finalSubmit() {
                 device: currentDevice,
                 theme: selectedTheme,
                 retention: LONG_TERM_RETENTION,
-                signOffMark: window.signOffMark // <Jun Kai/> nextVisitor.js
+                signOffMark: window.signOffMark, visitMark: window.visitMark, visitBefore: window.visitBefore // <Jun Kai/> nextVisitor.js
             })
         });
     }).then(response => response.json())

@@ -600,30 +600,26 @@ test('"Show in the live twin" closes the sheet and opens the playback at that mo
     assert.deepEqual([p.told()[0].length, p.run('rf.play')], [2, null]);
 });
 
-test('while the sheet fades out only the first press counts, and another sheet that is opened then plays nothing', async () => {
-    const p = withPlayer(), at = T0 + 75, open = async (n) => { p.show(row()); await p.asks[n].ok(answer()); }, fades = () => p.timers.filter((t) => t && t.ms === 150).pop();
-    p.run('var ran = 0; function mtTwinCanReplay() { return true; } function mtTwinReplay() { ran += 1; } matchMedia = () => ({ matches: false });');
-    p.dialog.classList.add = () => {};
+test('the sheet is closed by the press itself, so only the first press counts, and another sheet that is opened then plays nothing', async () => {
+    const p = withPlayer(), at = T0 + 75, open = async (n) => { p.show(row()); await p.asks[n].ok(answer()); };
+    p.run('var ran = 0; function mtTwinCanReplay() { return true; } function mtTwinReplay() { ran += 1; }');
     const counts = () => [p.told()[0].length, p.run('ran')];
     await open(0);
     p.click('twin');
     p.click('replay');
-    assert.deepEqual([p.dialog.open, counts()], [true, [0, 0]]);
-    fades().run();
     assert.deepEqual([p.dialog.open, p.told()[0], counts()], [false, [[9, at]], [1, 0]]);
     await open(1);
     p.click('replay');
     p.click('twin');
-    fades().run();
     assert.deepEqual([p.dialog.open, counts()], [false, [1, 1]]);
-    // another sign off is opened by its link meanwhile. When that one is closed, nothing is played
-    for (const [n, key] of [[2, 'twin'], [4, 'replay']]) {
+    // another sign off is opened by its link right after it. When that one is closed, nothing is played again
+    for (const [n, key, played] of [[2, 'twin', [2, 1]], [4, 'replay', [2, 2]]]) {
         await open(n);
         p.click(key);
         await open(n + 1);
+        assert.deepEqual([p.dialog.open, counts()], [true, played], key);
         p.run('rfClose()');
-        fades().run();
-        assert.deepEqual([p.dialog.open, counts()], [false, [1, 1]], key);
+        assert.deepEqual([p.dialog.open, counts()], [false, played], key);
     }
 });
 

@@ -30,7 +30,7 @@ function openSignOff(link, away) {
     const { key, part, id } = rfParts(link), sheet = document.getElementById('mt-journey');
     rf.cameAt = Date.now();
     if (rf.from?.key === key) rf.from = null; // back at that sign off, also by the Back key: the panel of the incident needs no way back any more
-    const here = !!sheet && sheet.open && !sheet.classList.contains('is-closing') && !!rf.openId && rf.key === key;
+    const here = !!sheet && sheet.open && !!rf.openId && rf.key === key;
     rfAddress({ ...(history.state || { signOffAway: !!away }), ...(here && part ? { overSheet: true } : {}) }, 'signoff=' + link); // showPage wrote the name of the page there
     if (here && part) { rfOver(part, id); return; }
     if (here && rf.over) { rfOverEnd(); return; }
@@ -219,7 +219,7 @@ async function rfResend() {
     const t = rf.openTrace, id = String(t.feedback_id), key = rfMailKey(t), link = rfLink(t), sheet = document.getElementById('mt-journey');
     const mine = () => !!rf.openTrace && rfMailKey(rf.openTrace) === key;
     // whether the sheet still shows this sign off, and not one that is still being read
-    const still = () => sheet.open && !sheet.classList.contains('is-closing') && mine() && !(rf.asked && !rf.asked.quiet);
+    const still = () => sheet.open && mine() && !(rf.asked && !rf.asked.quiet);
     if (rf.asksFirst || rf.mails.get(key)?.state === 'sending' || !still()) return;
     rf.asksFirst = true;
     const name = soSendName(rfMail(t).email || {});

@@ -111,7 +111,8 @@ const maintenanceVerdict = (() => {
     // and the Database box. The answer does not depend on the last check.
     //   text   the sentence, '' when the newest one was saved, when there is none on record, or when the answer has none of it
     //   short, card   the same for the header button and for the card of the Sign off step
-    //   n      how many were not saved. warns: 3 or more, and the kiosk is not closed. end: what ends that warning
+    //   n      how many were not saved. A visitor who tapped again and again is one of them (tries: the taps). visitors: these are n
+    //          different visitors for certain. warns: 3 or more, and the kiosk is not closed. end: what ends that warning
     //   head, came   the same as the headline and the first sentence under it
     //   link   'signoffs' while the list of sign offs still holds the last of them: it goes back 7 days (maintenanceSubmissions.js)
     const UNREAD = {
@@ -119,17 +120,18 @@ const maintenanceVerdict = (() => {
         clock: 'The clock of the server PC was set back, so the newest sign offs are not known.', old: 'No sign off was saved in the last 30 days.'
     };
     // how n sign offs without a save are told. unknown: some of them can have been saved
-    const notSaved = (n, unknown) => (unknown ? (n > 1 ? 'have' : 'has') + ' no save on record' : (n > 1 ? 'were' : 'was') + ' not saved');
+    const notSaved = (n, unknown, visitors) => (unknown ? (n > 1 ? 'have' : 'has') + ' no save on record' : visitors ? 'could not sign off' : (n > 1 ? 'were' : 'was') + ' not saved');
+    const whatOf = (s) => (s.visitors ? 'visitors' : 'sign offs');
     function signOffs(o, now) {
         const s = (o && o.readiness && o.readiness.saves) || {}, out = { text: '', short: '', card: '', n: 0, warns: false, head: '', came: '', end: '', read: '', link: undefined };
         if (s.state === 'off') return { ...out, text: 'The server keeps no record of sign offs.', short: 'Sign offs not recorded', card: 'Not recorded' };
         if (s.state === 'unread') return { ...out, text: UNREAD[s.why] || UNREAD.read, short: 'Sign offs not known', card: 'Newest not known' };
         if (s.state !== 'unsaved') return out;
-        const last = when(toMs(s.last), now), many = s.n > 1, the = 'The newest ' + (many ? s.n + ' sign offs' : 'sign off'), not = ' ' + notSaved(s.n, s.unknown);
+        const last = when(toMs(s.last), now), many = s.n > 1, more = s.tries > s.n, the = 'The newest ' + (many ? s.n + ' ' + whatOf(s) : 'sign off'), not = ' ' + notSaved(s.n, s.unknown, s.visitors) + (more && !many ? ' in ' + s.tries + ' tries' : '');
         // the newest read gave nothing, so an earlier one is told
         const read = s.readAt ? 'This was last read at ' + when(toMs(s.readAt), now) + '.' : '';
-        return { text: (many ? the + not + ', the last one at ' + last : the + ' at ' + last + not) + '.' + (read && ' ' + read), short: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' sign offs' : 'sign off') + ' not saved',
-            card: (many ? s.n : 'Newest') + (s.unknown ? ' not on record' : ' not saved'), n: s.n, warns: s.warns === true, head: the + not + '.', came: (many ? 'The last one' : 'It') + ' was at ' + last + '.' + (read && ' ' + read), end: s.warns === true ? 'Sign off once on a tablet: a saved one ends this warning.' : '', read, link: now - toMs(s.last) < 7 * 86400000 ? 'signoffs' : undefined };
+        return { text: (many || more ? the + not + ', the last ' + (more && many ? 'try' : 'one') + ' at ' + last : the + ' at ' + last + not) + '.' + (read && ' ' + read), short: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' ' + whatOf(s) : 'sign off') + ' not saved',
+            card: (many ? s.n : 'Newest') + (s.unknown ? ' not on record' : ' not saved'), n: s.n, warns: s.warns === true, head: the + not + '.', came: (more ? 'The last try' : many ? 'The last one' : 'It') + ' was at ' + last + '.' + (read && ' ' + read), end: s.warns === true ? 'Sign off once on a tablet: a saved one ends this warning.' : '', read, link: now - toMs(s.last) < 7 * 86400000 ? 'signoffs' : undefined };
     }
 
     function checkedPart(o, now) {
@@ -552,6 +554,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, NO_OPENING, closedText, signOffs, notSaved, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
+    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, NO_OPENING, closedText, signOffs, notSaved, whatOf, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>

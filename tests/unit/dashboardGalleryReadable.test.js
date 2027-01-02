@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
-// The small words of the widget gallery of the Dashboard can be read: at least 4.5 to 1. The colours come from the style sheet
+// The small words of the widget gallery and the time of old numbers on the Dashboard can be read: at least 4.5 to 1. The colours come from the style sheet
 // and are mixed here, without a browser.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -54,6 +54,19 @@ for (const theme of ['light', 'dark']) {
         readable(over(of(value('.wg-cats button.is-on', 'color')), chosen, Number(value('.wg-cats button em', 'opacity'))), chosen, 'the number of the chosen group');
     });
 
+    test(`"From 3:37 am" on the card of an old number can be read in ${theme}`, () => {
+        const card = over(of('var(--l3-card)'), page);
+        readable(of(themed('.wg-tag.is-amber', 'color', theme)), over(of(value('.wg-tag.is-amber', 'background')), card), 'the time of old numbers');
+    });
+
+    test(`"No urgent alerts" and "2 active" of the Intervention alerts can be read in ${theme}`, () => {
+        const card = over(of('var(--l3-card)'), page), plain = (name) => value('.wg-tag', name);
+        for (const [tone, what] of [['green', 'No urgent alerts'], ['red', '2 active']]) {
+            const words = themed(`.wg-tag.is-${tone}`, 'color', theme) || plain('color');
+            readable(of(words), over(of(value(`.wg-tag.is-${tone}`, 'background') || plain('background')), card), what);
+        }
+    });
+
     test(`"Search widgets" in the empty field of the gallery can be read in ${theme}`, () => {
         // without a rule the browser takes a grey of its own, #757575
         const words = themed('.wg-gallery-head input::placeholder', 'color', theme) || '#757575';
@@ -61,8 +74,14 @@ for (const theme of ['light', 'dark']) {
     });
 }
 
-test('the darker "Added" keeps more than half of the green of the page', () => {
+test('the green and the red of the alerts are the ones of the pills on every other page', () => {
+    for (const [tag, pill] of [['green', 'ok'], ['red', 'down']]) assert.equal(value(`${LIGHT} .wg-tag.is-${tag}`, 'color'), value(`.ui-pill-${pill}`, 'color'));
+});
+
+test('the darker "Added" keeps more than half of the green of the page, and the darker time more than half of its amber', () => {
     const share = /^color-mix\(in srgb, var\(--wg-green\) (\d+)%, var\(--wg-ink\)\)$/.exec(value(`${LIGHT} .wg-add.is-on`, 'color'));
     assert.ok(share && Number(share[1]) > 50);
+    const amber = /^color-mix\(in srgb, var\(--wg-amber\) (\d+)%, var\(--wg-ink\)\)$/.exec(value(`${LIGHT} .wg-tag.is-amber`, 'color'));
+    assert.ok(amber && Number(amber[1]) > 50);
 });
 // <Jun Kai end>

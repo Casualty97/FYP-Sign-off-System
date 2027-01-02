@@ -38,7 +38,7 @@ function filterArchiveData() {
                 item.date ? new Date(item.date).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }) : ''
             ].join(' ').toLowerCase();
             
-            matches = matches && (searchableText.includes(searchTerm) || Number(item.id) === submissionNumber(searchTerm)); // <Jun Kai/> or its number
+            matches = matches && (searchableText.includes(searchTerm) || Number(item.id) === submissionNumber(searchTerm) || submissionRatingFound(item, searchTerm)); // <Jun Kai/> or its number, or its rating in words
         }
         
         // Date range — boundaries computed in Singapore time
@@ -132,7 +132,7 @@ const archiveView = makeSubmissionList({
     onTick: () => updateArchiveSelectionCount(),
     beforeOpen: () => closeArchiveDeletePanel(false),
     keepRoom: () => !document.getElementById('archive-delete-panel').hidden,
-    emptyText: 'Nothing is archived yet. Feedback moves here once it is older than the auto-archive period.',
+    emptyText: 'Nothing is archived yet. Feedback moves here by the rule under Auto move to Archived Feedback in Kiosk Settings.',
     filteredText: 'No archived submission matches these filters.',
 });
 function updateArchiveCounts(total, filtered, activeFilters) { archiveView.showFilterState(activeFilters); }

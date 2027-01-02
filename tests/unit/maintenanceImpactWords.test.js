@@ -121,6 +121,21 @@ test('sign offs that this server knows of and could not record are said with the
     assert.match(words.during(base(), ctx).lead, /^The records show no visitor sign off that came in or was saved/);
 });
 
+test('after a start of the main server in the outage nobody can say that no sign off came in', () => {
+    const none = base().during, startedAgain = new Date(T + 5 * MIN).toISOString(), span = ' while this incident was open';
+    const LOST = ' main server started again at 16:15, so how many visitors tried to sign off' + span + ' could not be read. A try that was still running then, or had just ended, can be missing.';
+    const db = words.during(base({ visitors: 'unrecorded', unrecordedWhy: 'database', during: null, both: { sent: 0, saved: 0, alone: 0, early: 0 }, startedAgain }), ctx);
+    assert.equal(db.lead, 'The database was down in this time, and the' + LOST);
+    assert.equal(db.lines[0], 'The records show no saved visitor sign off' + span + '.', 'what the records do say');
+    assert.equal(db.lines.join(' ').includes('started again'), false, 'said once');
+    assert.equal(words.during(base({ startedAgain }), ctx).lead, 'The' + LOST);
+    // a few that came after the start are on record
+    const some = words.during(base({ databaseDown: true, startedAgain, during: { ...none, received: 1, failed: 1 } }), ctx);
+    assert.equal(some.lead, 'The database was down in this time, so only the sign offs that the server knows of are counted: 0 of 1 sign off sent' + span + ' were saved.');
+    assert.ok(some.lines.includes('The main server started again at 16:15. A try that was still running then, or had just ended, can be missing. So there can be more tries than this file says.'));
+    assert.ok(!/started again/.test(JSON.stringify(words.during(base({ databaseDown: true, during: { ...none, received: 1, failed: 1 } }), ctx))));
+});
+
 test('sign offs that could not be recorded are said so, with no number', () => {
     const db = words.during(base({ visitors: 'unrecorded', unrecordedWhy: 'database', during: null }), ctx);
     assert.equal(db.lead, 'Sign offs could not be recorded in this time, because the database was down. What visitors met is not known.');

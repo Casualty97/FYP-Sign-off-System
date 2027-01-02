@@ -9,6 +9,7 @@
 // long waits), ruled out (only for the sign offs that were timed, and never while others ended in that step), or not checked. Nothing here starts a probe: it reads what was already recorded, and while the database is slow or
 // down at its last check it reads nothing new at all.
 const usual = require('../trace/usualTimes');
+const { tally, each } = require('../trace/visitors');
 
 const MIN_TIMED = 3;                 // fewer timed sign offs than this in the stretch: a step is not judged
 const CACHE_MS = 10 * 60 * 1000;     // the usual times before a stretch do not change, so one read is kept this long
@@ -202,7 +203,7 @@ async function forStretch(incident, receipt, data, win, {
     const rows = data.journeys.filter((r) => r.t >= win.from && r.t <= win.to);
     const here = {};
     for (const key of ['line', 'gate', 'save', 'reply']) here[key] = middleOf(rows, key);
-    const base = { signOffs: rows.length, cut: Boolean(receipt.journeysCut), from: receipt.from, to: receipt.to };
+    const base = { signOffs: rows.length, each: each(tally(rows)), cut: Boolean(receipt.journeysCut), from: receipt.from, to: receipt.to };
     if (!rows.length || Object.values(here).every((h) => h.n < MIN_TIMED)) {
         if (!dbSlow) return null;
         return { ...base, state: 'too-few', min: MIN_TIMED };

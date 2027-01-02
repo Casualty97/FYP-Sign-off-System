@@ -9,6 +9,7 @@ const { toSgtDay } = require('./visitorSchedule');
 const saveGate = require('./saveGate');
 const { patient } = require('./runLock');
 const oneDeletion = require('./oneDeletion');
+const { forgetDeleted } = require('../trace/traceStore');
 
 const TABLE = 'deleted_record_counts';
 const KINDS = Object.freeze({
@@ -177,6 +178,7 @@ function deleteWhere(table, where, params, callback, visitors = null, still = as
         if (await patient(() => stillThere(table, sent.ids), 15 * 1000, 500).catch(() => { throw error; })) throw Object.assign(new Error(error.message), { nothingDeleted: true });
         return sent;
     }).then(async (result) => {
+        if (table === 'feedback') forgetDeleted(); // the number of a sign off on its tries goes too (trace/visitNumbers.js), and nobody waits for it
         // once more, the table too: an analysis that read the records just before the commit must not store them again either
         result.notCleared = await forget(result.texts).catch(() => result.notCleared);
         return result;

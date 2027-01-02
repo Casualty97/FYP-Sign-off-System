@@ -13,7 +13,7 @@ const JS = path.join(__dirname, '..', '..', 'frontend', 'feedback', 'js');
 const SCRIPTS = ['core', 'lostFound', 'flowPages', 'faceDetect', 'faceFilters', 'inactivity', 'questions', 'submit', 'photo', 'overlays', 'navigation', 'backNavigation', 'config', 'language', 'nextVisitor'];
 const settle = async () => { for (let i = 0; i < 30; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
-function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en', slow = null } = {}) {
+function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en', slow = null, crypto, kept = {} } = {}) {
     const elements = new Map();
     const listeners = {}, documentListeners = {};
     const makeElement = (id) => {
@@ -50,12 +50,12 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     const clock = { now: 1000000, next: 1 };
     const later = (work, ms = 0, every = null) => { timers.set(clock.next, { at: clock.now + ms, work, every }); return clock.next++; };
     const requests = [];
-    const page = { get, lists, clock, requests, kept: {}, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
+    const page = { get, lists, clock, requests, kept, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
     const context = vm.createContext({
-        document, console: { log() {}, warn() {}, error() {}, debug() {} }, URLSearchParams, AbortController, AbortSignal: { timeout: (ms) => ({ ms }) },
+        document, crypto, console: { log() {}, warn() {}, error() {}, debug() {} }, URLSearchParams, AbortController, AbortSignal: { timeout: (ms) => ({ ms }) },
         navigator: { mediaDevices: { getUserMedia: (wanted) => page.camera(wanted) } }, location: { search: '' },
         localStorage: { getItem: (key) => (key === 'kioskLanguage' ? language : null), setItem() {} },
-        sessionStorage: { setItem: (key, text) => { page.kept[key] = text; }, removeItem: (key) => { delete page.kept[key]; } }, performance: { now: () => clock.now - 1000000 },
+        sessionStorage: { getItem: (key) => (key in page.kept ? page.kept[key] : null), setItem: (key, text) => { page.kept[key] = text; }, removeItem: (key) => { delete page.kept[key]; } }, performance: { now: () => clock.now - 1000000 },
         Date: class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } },
         Math: Object.assign(Object.create(Math), { random }),
         setTimeout: (work, ms) => later(work, ms), setInterval: (work, ms) => later(work, ms, ms), clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
@@ -1261,8 +1261,7 @@ test('40 tablets do not ask at the same moment', async () => {
 });
 
 test('a second tap on Submit carries the mark of the first one, and nothing else ever does', async () => {
-    const page = openPage();
-    page.context.crypto = require('node:crypto').webcrypto;
+    const page = openPage({ crypto: require('node:crypto').webcrypto });
     const sent = () => page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).map(({ options }) => JSON.parse(options.body));
     const submit = async () => { page.run('finalSubmit()'); await settle(); return sent().at(-1).signOffMark; };
     page.answer = async (url) => { if (url.endsWith('/submit-feedback') && page.lost) throw new Error('the connection broke'); return { ok: true, json: async () => ({ success: true, data: {} }) }; };
@@ -1290,11 +1289,74 @@ test('a second tap on Submit carries the mark of the first one, and nothing else
     assert.ok(marks.every((mark) => /^[0-9a-f]{32}$/.test(mark)));
 });
 
+test('the mark of the visit stays the same from the start page until the page goes back there', async () => {
+    const marks = [], open = () => {
+        const page = openPage({ crypto: require('node:crypto').webcrypto });
+        page.answer = async (url) => { if (url.endsWith('/submit-feedback')) throw new Error('the connection broke'); return { ok: true, json: async () => ({ success: true, data: {} }) }; };
+        page.submit = async () => { page.run('finalSubmit()'); await settle(); return JSON.parse(page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).at(-1).options.body); };
+        return page;
+    };
+    const page = open();
+    for (const way of ['', ...WAYS_BACK]) {
+        page.run(`${way}; userData.name = 'Visitor'; showFlowPage('confirmation-page')`);
+        const tries = [await page.submit(), await page.submit()];
+        // back to correct the email, a look at Lost & Found, and a new photo
+        page.run("showFlowPage('details-page'); userData.name = 'Visitor A'; showFlowPage('style-page'); showFlowPage('confirmation-page')"); tries.push(await page.submit());
+        page.run('openLostFoundModal(); closeLostFoundModal()'); tries.push(await page.submit());
+        assert.equal(new Set(tries.map(({ visitMark }) => visitMark)).size, 1, way);
+        assert.ok(tries.every(({ visitMark, signOffMark, userData }) => visitMark !== signOffMark && !JSON.stringify(userData).includes(visitMark)), 'it is no part of what is saved');
+        marks.push(tries[0].visitMark);
+    }
+    assert.deepEqual([new Set(marks).size, marks.every((mark) => /^[0-9a-f]{32}$/.test(mark))], [1 + WAYS_BACK.length, true]);
+});
+
+test('a page that is loaded again makes a new mark of the visit, and sends the one from before the load only while no answer came', async () => {
+    const crypto = require('node:crypto').webcrypto, kept = {}, load = (more = {}) => {
+        const page = openPage({ crypto, kept, ...more });
+        page.answer = async (url) => { if (url.endsWith('/submit-feedback') && page.lost) throw new Error('the connection broke'); return { ok: true, json: async () => ({ success: true, data: {} }) }; };
+        page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; })");
+        page.submit = async () => { page.run("showFlowPage('confirmation-page'); finalSubmit()"); await settle(); return JSON.parse(page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).at(-1).options.body); };
+        return page;
+    };
+    const first = load();
+    first.lost = true;
+    first.run("userData.name = 'Visitor A'; showFlowPage('details-page')");
+    assert.deepEqual(kept, {}, 'nothing is kept before the last check');
+    const { visitMark: mark, visitBefore: none } = await first.submit(), marks = [mark];
+    assert.deepEqual([mark, none, Object.values(kept)], [first.run('window.visitMark'), undefined, [mark]], 'only the random mark is kept');
+    let again;
+    for (let i = 0; i < 3; i++) {
+        again = load();
+        again.lost = i < 2;
+        const { visitMark, visitBefore } = await again.submit();
+        assert.equal(visitBefore, mark, 'every load sends the first one, so the server finds the sign off also after two loads');
+        marks.push(visitMark);
+    }
+    assert.deepEqual([new Set(marks).size, again.shown(), kept], [4, 'thankyou-page', {}]);
+    const next = await load().submit();
+    assert.deepEqual([marks.includes(next.visitMark), next.visitBefore], [false, undefined], 'the answer came, so the next load is a new visit');
+    for (const way of WAYS_BACK) {
+        const left = load();
+        left.lost = true;
+        await left.submit();
+        const page = load(), before = page.run('window.visitMark');
+        page.lost = true;
+        assert.match((await page.submit()).visitBefore, /^[0-9a-f]{32}$/);
+        page.run(way);
+        assert.deepEqual([kept, page.run('window.visitMark') !== before, page.run('window.visitBefore')], [{}, true, undefined], way);
+    }
+    for (const odd of ['x', '', 'A'.repeat(32), `${mark}0`]) assert.equal(load({ kept: { visitMark: odd } }).run('window.visitBefore'), undefined);
+    // a browser that keeps nothing, or forbids it
+    const blocked = new Proxy({}, { has() { throw new Error('forbidden'); }, set() { throw new Error('forbidden'); }, deleteProperty() { throw new Error('forbidden'); } });
+    assert.match((await load({ kept: blocked }).submit()).visitMark, /^[0-9a-f]{32}$/);
+});
+
 test('a browser without random numbers signs off without a mark', async () => {
     const page = openPage();
     page.answer = async () => ({ ok: true, json: async () => ({ success: true, data: {} }) });
     page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; }); showFlowPage('confirmation-page'); finalSubmit()");
     await settle();
-    assert.deepEqual([page.shown(), 'signOffMark' in JSON.parse(page.requests.find(({ url }) => url.endsWith('/submit-feedback')).options.body)], ['thankyou-page', false]);
+    const sent = JSON.parse(page.requests.find(({ url }) => url.endsWith('/submit-feedback')).options.body);
+    assert.deepEqual([page.shown(), 'signOffMark' in sent, 'visitMark' in sent, 'visitBefore' in sent], ['thankyou-page', false, false, false]);
 });
 // <Jun Kai end>

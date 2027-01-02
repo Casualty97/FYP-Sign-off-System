@@ -101,7 +101,7 @@ async function list(more) {
 }
 
 // For "Needs you": { title, text, action, metric, calm }, or null when none is left. calm: nobody can do anything about them now, so it only
-// says that they are waiting. It never throws, because the other alerts do not depend on it. "Could not be read" is never "none"
+// says that they are waiting, also in the line under the title of the Dashboard (brief). It never throws, because the other alerts do not depend on it. "Could not be read" is never "none"
 async function note(more) {
     const d = given(more), now = d.now();
     let timer;
@@ -122,7 +122,7 @@ function noteOf(rows, stop) {
         : one ? 'A visitor email may not have gone out' : `${number} visitor emails may not have gone out`;
     const text = stop ? `${one ? 'It has' : 'They have'} to wait. ${stop}.` : !ask ? `Open the list and send ${one ? 'it' : 'each one'} again.`
         : ask < n ? 'Open the list. It says which visitor to ask first.' : `Ask the visitor${one ? '' : 's'} first. ${one ? 'It' : 'Each one'} can be there already.`;
-    return { title, text, action: 'Press "Open" beside it in "Needs you" on this page.', metric: `${number} left`, calm };
+    return { title, text, action: 'Press "Open" beside it in "Needs you" on this page.', metric: `${number} left`, calm, ...(calm ? { brief: `${title}. ${one ? 'It has' : 'They have'} to wait` } : {}) };
 }
 
 module.exports = { list, note, noteOf, leftOf, freeFrom, stopNow, testAt, DAYS, MOST };

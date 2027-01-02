@@ -307,6 +307,7 @@ const { normalizeTreeStageMode, normalizeLeafThresholds } = require('../paramete
 const { TREE_STYLES, saveTreeCapture } = require('../parameters/tree2dStyle');
 const { normalizeScreenSize } = require('../parameters/screenSize');
 const dataRetentionCleanup = require('../archive/retention');
+const archiveUpdate = require('../archive/archiveUpdate'); // <Jun Kai/>
 const feedbackAnalysisCacheStore = require('../analysis/cacheStore');
 // <Jun Kai start>
 const deletedCounts = require('../archive/deletedCounts');
@@ -497,14 +498,14 @@ function buildJourneyPassport(rows) {
 // Dashboard intervention alerts for staff action. <Jun Kai start> The database counts, see alertCounts.js
 router.get('/intervention-alerts', auth.requireAuth, async (req, res) => {
     try {
-        const activeCampaign = getActiveCampaignSettings(), [counts, left] = await Promise.all([require('./alertCounts').read(), require('../trace/emailsLeft').note()]);
+        const activeCampaign = getActiveCampaignSettings(), [counts, left, archive] = await Promise.all([require('./alertCounts').read(), require('../trace/emailsLeft').note(), require('../archive/automaticState').note(req.session.user.role === 'system_admin')]);
         let health = null;
         try {
             health = resolveHealthDetails();
         } catch (healthError) {
             console.warn('Intervention alert health check unavailable:', healthError.message);
         }
-        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign, left) });
+        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign, left, archive) });
     } catch (error) {
         console.error('Error loading the numbers for the alerts:', error);
         res.status(500).json({ success: false, error: 'The alerts could not be read from the database' });
@@ -1089,12 +1090,14 @@ const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The f
 // <Jun Kai end>
 
 // <Jun Kai start>
-// The sign offs of today, this week and this month (signOffDays.js says what counts)
+// The sign offs of today, this week and this month (signOffDays.js says what counts). The widget Feedback today compares today with
+// yesterday up to this time of day, and it says when the kiosk has not opened yet
 const signOffDays = require('./signOffDays');
 router.get('/dashboard', auth.requireAuth, async (req, res) => {
     try {
-        const { today, week, month } = await signOffDays.totals();
-        res.json({ success: true, stats: { feedbackToday: today, feedbackThisWeek: week, feedbackThisMonth: month, feedbackSubmissions: month, timezone: 'Asia/Singapore (UTC+8)' } });
+        const { today, week, month, yesterday, yesterdayByNow } = await signOffDays.totals();
+        res.json({ success: true, stats: { feedbackToday: today, feedbackThisWeek: week, feedbackThisMonth: month, feedbackSubmissions: month, timezone: 'Asia/Singapore (UTC+8)',
+            feedbackYesterday: yesterday, feedbackYesterdayByNow: yesterdayByNow, kioskNotOpenedYet: kioskOpenState.notOpenedYet() } });
     } catch (error) {
         console.error('❌ Error fetching the feedback numbers:', error);
         sayNotRead(res);
@@ -1491,7 +1494,7 @@ router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, as
             WHERE f.id = ?
         `;
         
-        db.get(getFeedbackQuery, [id], (err, feedback) => {
+        db.get(getFeedbackQuery, [id], async (err, feedback) => { // <Jun Kai/> async: the VIP check below
             if (err) {
                 console.error('❌ Error fetching feedback data:', err);
                 return res.status(500).json({ error: 'Database error: ' + err.message });
@@ -1512,6 +1515,15 @@ router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, as
             // Step 2: delete this feedback row (answers and likes cascade). The visitor's users row is only
             // removed when no other feedback points at it, so a returning visitor keeps their other entries.
             // <Jun Kai start>
+            // the leaf of a VIP is only deleted on purpose: this answer says that it is one, and the delete window
+            // (feedbackDeletion.js) sends vipConfirmed with the next press
+            try {
+                const vipLeaf = (await archivedLeaves.vipLeafIds('f.id = ?', [feedback.id])).length > 0;
+                if (vipLeaf && req.body.vipConfirmed !== true) return res.status(409).json({ success: false, vipLeaf, error: 'This is the leaf of a VIP, so nothing is deleted yet. Deleting it takes the leaf off the tree for good.' });
+            } catch (vipErr) {
+                console.error('❌ Error checking VIP leaves before deletion:', vipErr);
+                return res.status(500).json({ success: false, error: 'Database error: ' + vipErr.message });
+            }
             // both deletes are counted (deleted_record_counts, so the visitor number never repeats) and take turns with
             // kiosk saves, like the archive's
             beforeDelete(req, res, 'DELETE_FEEDBACK', 'feedback', id);
@@ -1764,8 +1776,10 @@ function buildSuggestedActions(concerns, sentiment, byRules) {
 
     if (actions.length === 0) {
         actions.push({
-            title: 'Nothing to act on yet',
-            action: 'No common concern was found in the negative responses. The ratings are not read for this.', // <Jun Kai/>
+            // <Jun Kai start> says what was read: a low rating without words is a reason to act too
+            title: 'No common concern in the words of the answers',
+            action: 'Only the words were read, not the ratings. A visitor who gave a low rating and wrote nothing is not counted here. The Feedback page shows the ratings.',
+            // <Jun Kai end>
             priority: 'Low'
         });
     }
@@ -1826,7 +1840,7 @@ function getCampaignKeywordList(campaign) {
 }
 
 // <Jun Kai start> from the counts of alertCounts.js: a text that was written 30 times is one item with n 30
-function getInterventionAlerts(counts, health, campaign = null, left = null) { // <Jun Kai/> left: the visitor emails that did not go out (trace/emailsLeft.js)
+function getInterventionAlerts(counts, health, campaign = null, left = null, archive = null) { // <Jun Kai/> left: the visitor emails that did not go out (trace/emailsLeft.js). archive: automatic archiving that needs somebody (archive/automaticState.js)
     const { feedback: todayFeedback, pledges: todayPledges, photos: todayPhotos } = counts.today;
     const pledgeRate = todayFeedback > 0 ? todayPledges / todayFeedback : 1;
     const photoRate = todayFeedback > 0 ? todayPhotos / todayFeedback : 1;
@@ -1834,7 +1848,7 @@ function getInterventionAlerts(counts, health, campaign = null, left = null) { /
     const texts = counts.texts.map(item => ({ ...item, text: normalizeInsightText(item.text) })).filter(item => rulesCanRead(item.text));
     const sum = (items, key) => items.reduce((total, item) => total + item[key], 0);
     const thisWeek = texts.filter(item => item.thisWeek);
-    // what needs a review is not archived yet; a topic is compared with all of last week, archived or not
+    // what needs a review is not archived yet; a topic is compared with last week up to this day and time, archived or not
     const judged = thisWeek.map(item => ({ open: item.open, ...judge(item.text, item.question) })).filter(one => one.words.length > 0); // the rule of Feedback Reports
     const answersThisWeek = sum(thisWeek, 'open'), opinionsThisWeek = sum(judged, 'open');
     const negativeThisWeek = sum(judged.filter(one => one.tone === 'negative'), 'open');
@@ -1843,26 +1857,35 @@ function getInterventionAlerts(counts, health, campaign = null, left = null) { /
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
     const campaignKeywords = getCampaignKeywordList(campaign);
     const focusKeywords = campaignKeywords.length > 0 ? campaignKeywords : foodWasteKeywords;
-    const about = (items) => sum(items.filter(item => names(item.text, focusKeywords)), 'n'); // <Jun Kai/> whole words
-    const focusThisWeek = about(thisWeek), focusPreviousWeek = about(texts.filter(item => !item.thisWeek)); // <Jun Kai/>
+    const about = (items, key) => sum(items.filter(item => names(item.text, focusKeywords)), key); // <Jun Kai/> whole words
+    const focusThisWeek = about(thisWeek, 'n'), focusPreviousWeek = about(texts.filter(item => !item.thisWeek), 'soFar'); // <Jun Kai/>
 
     const alerts = [];
-    // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: nobody can do anything about it now, so it does not count there
-    if (left) alerts.push({ ...buildInterventionAlert('visitor-emails-left', left.calm ? 'low' : 'medium', left.title, left.text, left.action, left.metric), calm: left.calm, ...(left.unread ? {} : { open: 'emails-left' }) });
+    // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: the row is told but asks for nobody now, so it does not count there. brief: a calm
+    // one in the words of the line under the title of the Dashboard, which never says "no alert" beside it
+    if (left) alerts.push({ ...buildInterventionAlert('visitor-emails-left', left.calm ? 'low' : 'medium', left.title, left.text, left.action, left.metric), calm: left.calm, brief: left.brief, ...(left.unread ? {} : { open: 'emails-left' }) });
+    if (archive) alerts.push({ ...buildInterventionAlert('automatic-archive', 'medium', archive.title, archive.text, archive.action, archive.metric), ...(archive.open ? { open: archive.open } : {}) });
     // <Jun Kai end>
 
     if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
-        const focusTitle = campaign?.title ? `${campaign.title} comments increased this week` : 'Food waste comments increased this week';
-        alerts.push(buildInterventionAlert(
-            campaign?.title ? 'campaign-focus-comments' : 'food-waste-complaints',
-            focusThisWeek >= 4 ? 'high' : 'medium',
-            focusTitle,
-            `${focusThisWeek} campaign-related concern(s) were detected this week, compared with ${focusPreviousWeek} last week.`,
-            campaign?.title
-                ? 'Review recent feedback against the active campaign focus and update pledge examples if the same issue repeats.'
-                : 'Review recent free-text feedback for food waste patterns and share the repeated issue with the sustainability or operations lead.',
+        // <Jun Kai start> more answers about a topic are no concerns by themselves, only the ones that read as negative are. The rules know a list of words
+        // and miss many complaints ("There was a cockroach in my food"), so without a negative one somebody still has to read them
+        const byCampaign = campaignKeywords.length > 0, topic = byCampaign ? campaign.title || 'the campaign' : 'food'; // without words of its own a campaign is not what was counted
+        const concerns = about(thisWeek.filter(item => judge(item.text, item.question).tone === 'negative'), 'n');
+        // The Feedback page lists the ones that are not archived. Its search takes one word: the first that stands in each of them, or none
+        const listed = thisWeek.filter(item => item.open > 0 && names(item.text, focusKeywords)), toRead = sum(listed, 'open');
+        const word = focusKeywords.find(one => !one.includes(' ') && listed.every(item => item.text.toLowerCase().includes(one))) || '';
+        alerts.push({ ...buildInterventionAlert(
+            byCampaign ? 'campaign-focus-comments' : 'food-waste-complaints',
+            concerns >= 4 ? 'high' : concerns ? 'medium' : 'low',
+            `More answers about ${topic} this week`,
+            `${focusThisWeek} answers in ${counts.days} ${counts.days === 1 ? 'day' : 'days'}, against ${focusPreviousWeek} by this time last week. ${!concerns ? 'The word check marked none of them as negative, but it misses many complaints.' : `${concerns} of them ${concerns === 1 ? 'reads' : 'read'} as negative.`}`,
+            !concerns ? (toRead ? 'Read them on the Feedback page.' : 'All of them are archived. Read them on the Archived Feedback page.')
+                : byCampaign ? 'Review recent feedback against the active campaign focus and update pledge examples if the same issue repeats.'
+                    : 'Review recent free-text feedback for food waste patterns and share the repeated issue with the sustainability or operations lead.',
             `${focusThisWeek} this week`
-        ));
+        ), calm: !concerns, brief: toRead ? `${toRead} ${toRead === 1 ? 'answer' : 'answers'} about ${topic} to read` : `${focusThisWeek} answers about ${topic}, all of them archived`, ...(toRead ? { open: `feedback:${word}` } : {}) });
+        // <Jun Kai end>
     }
 
     if (todayFeedback >= 3 && pledgeRate < 0.4) {
@@ -2117,32 +2140,23 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 // Get archived feedback (older than 3 months)
 router.get('/archive', auth.requireAuth, auth.requireAdmin, require('./feedbackList').list(true)); // <Jun Kai/> system admins only
 
-// Manually trigger archive status update using configurable archive timing (Done by Caeden)
 // <Jun Kai start>
-// system admins only, like the Parameters page it sits on: it moves feedback off the public screens (it had no login check)
-router.post('/archive/update-status', auth.requireAuth, auth.requireAdmin, (req, res) => {
-// <Jun Kai end>
-    console.debug('Manually updating archive status with configured archive timing...');
-
-    runConfiguredArchive((err, result) => {
-        if (err) {
-            console.error('Error updating archive status:', err);
-            return res.status(500).json({
-                success: false,
-                error: 'Failed to update archive status: ' + err.message
-            });
-        }
-        
-        console.log(`Archive update complete - Archived now: ${result.archivedNow}, Archived total: ${result.archived}, Active: ${result.active}`);
-        res.json({
-            success: true,
-            archived: result.archived,
-            active: result.active,
-            archivedNow: result.archivedNow,
-            archiveAfterDays: result.archiveAfterDays
-        });
-    });
+// The archive update by hand (Kiosk Settings, Auto move to Archived Feedback). GET says what would move, for the window of the button. POST moves
+// exactly that and nothing else: shown is what the window said. System admins only, like the page it sits on
+const archiveUpdateFailed = (res, error) => {
+    if (!error.status) console.error('Error updating archive status:', error.message);
+    return res.status(error.status || 500).json({ success: false, changed: error.changed === true, error: error.status ? error.message : `No record was moved: ${error.message}` });
+};
+router.get('/archive/update-status', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    archiveUpdate.look(normalizeArchiveSettings).then((what) => res.json({ success: true, ...what }), (error) => archiveUpdateFailed(res, error));
 });
+router.post('/archive/update-status', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    archiveUpdate.runByHand(normalizeArchiveSettings, req.body?.shown).then((result) => {
+        console.log(`Archive update by hand: ${result.archivedNow} moved to Archived Feedback`);
+        res.json({ success: true, ...result });
+    }, (error) => archiveUpdateFailed(res, error));
+});
+// <Jun Kai end>
 
 // Get archive statistics
 router.get('/archive/stats', auth.requireAuth, auth.requireAdmin, async (req, res) => { // <Jun Kai/> system admins only
@@ -5100,6 +5114,15 @@ router.put('/feedback-analysis-cache-storage', auth.requireAdmin, async (req, re
 // System-wide parameter configuration, including feature toggles and centralized validation rules (DONE BY CAEDEN)
 // Translation, archive timing, and auto-archive helpers added for admin controls. (Done by Caeden)
 
+// <Jun Kai start>
+// A number that decides what is deleted or moved is saved as it was typed or refused, never as another one. An empty field is no 0
+function wholeNumber(value, name, from, to) {
+  const number = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (Number.isInteger(number) && number >= from && number <= to) return number;
+  throw Object.assign(new Error(`"${name}" has to be a whole number from ${from} to ${to}`), { statusCode: 400 });
+}
+// <Jun Kai end>
+
 function normalizeContentSettings(contentSettings) {
   if (!contentSettings || typeof contentSettings !== 'object') {
     return contentSettings;
@@ -5145,15 +5168,7 @@ function normalizeContentSettings(contentSettings) {
   }
 
   if (Object.prototype.hasOwnProperty.call(normalized, 'temporaryRetentionDays')) {
-    const days = Number(normalized.temporaryRetentionDays);
-
-    if (!Number.isFinite(days) || days < 1 || days > 365) {
-      const error = new Error('Temporary retention duration must be between 1 and 365 days');
-      error.statusCode = 400;
-      throw error;
-    }
-
-    normalized.temporaryRetentionDays = Math.round(days);
+    normalized.temporaryRetentionDays = wholeNumber(normalized.temporaryRetentionDays, 'Temporary retention (days)', 1, 365); // <Jun Kai/>
   }
 
   if (Object.prototype.hasOwnProperty.call(normalized, 'pledgeExamples')) {
@@ -5197,13 +5212,7 @@ function normalizeArchiveSettings(archiveSettings) {
   }
 
   if (Object.prototype.hasOwnProperty.call(normalized, 'keepRecentFeedbackCount')) {
-    const keepRecent = Number(normalized.keepRecentFeedbackCount);
-    if (!Number.isFinite(keepRecent) || keepRecent < 0 || keepRecent > 100000) {
-      const error = new Error('Feedback retention count must be between 0 and 100000');
-      error.statusCode = 400;
-      throw error;
-    }
-    normalized.keepRecentFeedbackCount = Math.floor(keepRecent);
+    normalized.keepRecentFeedbackCount = wholeNumber(normalized.keepRecentFeedbackCount, 'Keep the latest active feedback', 0, 100000); // <Jun Kai/>
   }
 
   return normalized;
@@ -5394,99 +5403,8 @@ function translateToEnglish(text, callback) {
   }).on('error', callback);
 }
 
-function runConfiguredArchive(callback) {
-  const config = parametersConfigStore.readParametersConfig();
-  const archiveSettings = normalizeArchiveSettings(config.archiveSettings || {}) || {};
-  const archiveAfterDays = archiveSettings.archiveAfterDays || 90;
-  const keepRecentFeedbackCount = Number(archiveSettings.keepRecentFeedbackCount || 0);
-
-  const updateQuery = `
-    UPDATE feedback
-    SET archive_status = 'archived'
-    WHERE is_active = 1
-      AND archive_status = 'not_archived'
-      AND created_at < DATE_SUB(NOW(), INTERVAL ${archiveAfterDays} DAY)
-  `;
-
-  db.run(updateQuery, [], function(updateErr) {
-    if (updateErr) {
-      callback(updateErr);
-      return;
-    }
-
-    const archivedNow = this.changes || 0;
-
-    if (keepRecentFeedbackCount > 0) {
-      const countQuery = `
-        SELECT id
-        FROM feedback
-        WHERE is_active = 1
-          AND archive_status = 'not_archived'
-        ORDER BY created_at ASC, id ASC
-      `;
-
-      db.all(countQuery, [], (countErr, rows) => {
-        if (countErr) {
-          callback(countErr);
-          return;
-        }
-
-        const surplus = rows.length - keepRecentFeedbackCount;
-        if (surplus <= 0) {
-          return finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-        }
-
-        const idsToArchive = rows.slice(0, surplus).map(row => row.id);
-        if (!idsToArchive.length) {
-          return finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-        }
-
-        const placeholders = idsToArchive.map(() => '?').join(',');
-        const countArchiveQuery = `UPDATE feedback SET archive_status = 'archived' WHERE id IN (${placeholders})`;
-        db.run(countArchiveQuery, idsToArchive, function(countArchiveErr) {
-          if (countArchiveErr) {
-            callback(countArchiveErr);
-            return;
-          }
-
-          finalizeArchiveStats(archivedNow + (this.changes || 0), archiveAfterDays, callback);
-        });
-      });
-      return;
-    }
-
-    finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-  });
-}
-
-function finalizeArchiveStats(archivedNow, archiveAfterDays, callback) {
-  const archivedCountQuery = 'SELECT COUNT(*) as count FROM feedback WHERE archive_status = "archived" AND is_active = 1';
-  const activeCountQuery = 'SELECT COUNT(*) as count FROM feedback WHERE archive_status = "not_archived" AND is_active = 1';
-
-  db.get(archivedCountQuery, [], (archivedErr, archivedResult) => {
-    if (archivedErr) {
-      callback(archivedErr);
-      return;
-    }
-
-    db.get(activeCountQuery, [], (activeErr, activeResult) => {
-      if (activeErr) {
-        callback(activeErr);
-        return;
-      }
-
-      callback(null, {
-        archiveAfterDays,
-        archivedNow,
-        archived: archivedResult.count,
-        active: activeResult.count
-      });
-    });
-  });
-}
-
 // <Jun Kai start>
-// Auto archive: checked 2 minutes after the server starts and then every 15 minutes, and run once per Singapore day, so
+// Auto move to Archived Feedback: checked 2 minutes after the server starts and then every 15 minutes, and run once per Singapore day, so
 // a day missed while the PC was off or asleep is caught up at the next check (the old 24-hour interval only counted
 // uptime and never fired on a PC that sleeps every night). The day of the last run is kept in backend/data.
 const AUTO_ARCHIVE_STATE = 'auto-archive-state.json';
@@ -5511,23 +5429,22 @@ function runAutoArchiveIfEnabled(now = new Date()) {
     }
     autoArchiveCheck.startedAt = Date.now();
 
-    runConfiguredArchive((error, result) => {
+    archiveUpdate.runByItself(normalizeArchiveSettings).then((result) => {
       autoArchiveCheck.startedAt = 0;
-      if (error) {
-        console.error('Auto archive failed, tried again at the next check:', error.message);
-        return;
-      }
       try {
         saveAutoArchiveState({ lastRunDay: today, lastRunAt: now.toISOString(), archivedNow: result.archivedNow });
       } catch (stateError) {
-        console.error('Auto archive ran, but its last run could not be saved:', stateError.message);
+        console.error('Auto move to Archived Feedback ran, but its last run could not be saved:', stateError.message);
       }
-      console.log(`Auto archive complete: ${result.archivedNow} moved after ${result.archiveAfterDays} days`);
+      console.log(`Auto move to Archived Feedback complete: ${result.archivedNow} moved, ${result.keepRecentFeedbackCount ? `the newest ${result.keepRecentFeedbackCount} stay` : `older than ${result.archiveAfterDays} days`}`);
+    }, (error) => {
+      autoArchiveCheck.startedAt = 0;
+      console.error('Auto move to Archived Feedback failed, tried again at the next check:', error.message);
     });
   } catch (error) {
-    // a hand-edited setting the page does not offer (for example 7 days) must not stop the server
+    // a file that cannot be read must not stop the server
     autoArchiveCheck.startedAt = 0;
-    console.error('Auto archive skipped:', error.message);
+    console.error('Auto move to Archived Feedback skipped:', error.message);
   }
 }
 

@@ -154,15 +154,16 @@ function Undo-Update([string]$Root, $Note) {
     if (-not (Remove-AppFolder $new $app $Root)) { Write-Note "$new could not be deleted, the next run tries again" }
     Open-App $app
 }
-# A blocked start can come in between and hold the folder, so the servers of this folder are stopped once more
+# A blocked start can come in between and hold the folder, so the servers of this folder are stopped before every try
 function Move-App([string]$Root, [string]$From, [string]$To) {
-    # start-kiosk.cmd may have been opened a moment ago: its program only shows up some seconds later, and then holds the folder
-    for ($round = 1; $true; $round++) {
+    [void](Stop-KioskServers $Root)
+    Move-Folder $From $To -Used {
+        param($Try)
+        # start-kiosk.cmd may have been opened a moment ago: its program only shows up some seconds later, and then holds the folder
         [void](Stop-KioskServers $Root)
-        try { Move-Folder $From $To 2; return } catch { if ($round -ge 12) { throw } }
         # a MySQL that start-kiosk.cmd of an older version started stands in the app folder and holds it for as long as it runs
         $info = Get-InstallInfo $Root
-        if ($round -eq 1 -and $info -and "$($info.mode)" -ne 'service' -and @(Get-KioskProcesses $Root @('mysqld.exe')).Count) {
+        if ($Try -eq 2 -and $info -and "$($info.mode)" -ne 'service' -and @(Get-KioskProcesses $Root @('mysqld.exe')).Count) {
             Stop-KioskMySql $Root ([int]$info.mysqlPort) 'process'
             [void](Start-KioskMySql $Root ([int]$info.mysqlPort) 'process')
         }
@@ -724,7 +725,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
         }
         Test-Fail 'after-files'
         if (Test-Path -LiteralPath $noteFile) { Remove-File $noteFile }
-        Move-Folder $new $app
+        Move-Folder $new $app -Used
         if ($script:KeptIn) { $script:KeptIn = $app }
 
         if ($Plan.Role -eq 'WallPC') {
@@ -793,7 +794,10 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
             $args2 = @('-Action', 'Remove', '-Root', $root, '-RuleNames', $rules)
             if (-not $RootExisted) { $args2 += '-RemoveData' }
             $r = Invoke-Machine $args2
-            if (-not $r.ok) { Write-Bad "the service and firewall rule could not be removed: $($r.error). Run uninstall.cmd -InstallDir `"$root`" as administrator." }
+            if (-not $r.ok) {
+                Write-Bad "the administrator's part of the undo did not finish: $($r.error)"
+                if ($r.refused -or (Get-ServiceState)) { Write-Bad "the service or the firewall rule is still there. Run uninstall.cmd -InstallDir `"$root`" as administrator" }
+            }
         }
         foreach ($sub in @('app.new', 'app')) { $p = Join-Path $root $sub; if (Test-Path -LiteralPath $p) { [void](Remove-Tree $p) } }
         if (-not $RootExisted -and (Test-Path -LiteralPath $root)) { [void](Remove-Tree $root) }
@@ -805,7 +809,13 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
             Remove-Item -LiteralPath (Join-Path $root 'data\install-state.json') -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath (Get-InstallFile $root) -Force -ErrorAction SilentlyContinue
         }
-        if (Test-Path -LiteralPath $root) { Write-Note "kept in $root : the data of the earlier install (data\kept and mysql-data)$(if (Test-Path -LiteralPath (Get-UnfinishedFile $root)) { '. Its database can be half changed: the next run of install.cmd looks at that first' })" }
+        $left = @(@('app.new', 'app') + @(@('mysql', 'mysql-data') | Where-Object { $id = $_; @($Info.items | Where-Object { $_.id -eq $id }).Count }) | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) })
+        if ($left.Count -and -not $kept) {
+            # the next run would take the rest for the files of somebody else, and refuse the folder
+            $who = @($left | ForEach-Object { (Get-FolderHolders (Join-Path $root $_)).Who } | Where-Object { $_ })
+            Write-Note "not everything of this install could be deleted$(if ($who.Count) { ". In the way: $($who -join ', and ')" })"
+            foreach ($d in $left) { Write-Note "before you run install.cmd again, delete this folder by hand$(if ($d -like 'mysql*') { ', as an administrator' }): $(Join-Path $root $d)" }
+        } elseif (Test-Path -LiteralPath $root) { Write-Note "kept in $root : the data of the earlier install (data\kept and mysql-data)$(if (Test-Path -LiteralPath (Get-UnfinishedFile $root)) { '. Its database can be half changed: the next run of install.cmd looks at that first' })" }
         else { Write-Ok "nothing of the install is left ($root is gone)" }
     } catch { Write-Bad "undo: $($_.Exception.Message)" }
 }
@@ -1007,8 +1017,9 @@ function Update-MySql($Plan, $Pkg, $Info) {
         if ($replace) { [void](Expand-MySql $root (Join-Path $PackageDir 'payload\mysql.zip')) }
         Stop-KioskMySql $root ([int]$Info.mysqlPort) 'process'
         if ($replace) {
-            Move-Folder $m.Base $oldDir
-            Move-Folder $next $m.Base
+            Move-Folder $m.Base $oldDir -Used
+            # without its program files there is no database for the version that runs again after this
+            try { Move-Folder $next $m.Base } catch { Move-Folder $oldDir $m.Base; throw }
         }
         Write-MySqlIni $root $Plan.MySqlPort
         if (-not (Start-KioskMySql $root $Plan.MySqlPort 'process')) {

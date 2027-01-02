@@ -1,5 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // Visitor Data Archive runs: what is due, previews, the run itself (write, check, delete, clean up), history and recovery.
+// Nothing is deleted without a look at the finished file right before it (finishedFile.js).
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
@@ -16,24 +17,32 @@ const parametersConfigStore = require('../parameters/store');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
+const photoFolders = require('./photoFolders');
 const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const deletedCounts = require('./deletedCounts');
-const { photosOfDeleted } = require('./photoDelete');
+const { photosOfArchive } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const leftFiles = require('./leftFiles');
+const { onDrive, disk, answered } = require('./silentDrive');
+const finishedFile = require('./finishedFile');
 const saveGate = require('./saveGate');
 const oneDeletion = require('./oneDeletion');
 const { patient, hold, isFree, whenLeftOver } = require('./runLock');
 const { CHOICE_JOIN } = require('../admin/feedbackList');
+const { forgetDeleted } = require('../trace/traceStore');
 
 const STATE_FILE = 'visitor-archive-state.json';
 const ACTIVE_STATUSES = ['running', 'deleting', 'cleaning'];
 const CHUNK_SIZE = 500;
 const RECENT_VISIT_MS = 60 * 1000;
+const HAND_WAIT_MS = 30 * 1000; // somebody waits at the page, and the folder has answered a moment ago (visitorRoutes.js)
 const CHANGED_MESSAGE = 'Some records changed while the archive was being written, so nothing was deleted. Run the archive again.';
 const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the drive that holds it, then try again.';
 // a run that no server works on any more, by the last status it saved
+const NOTHING_DONE = 'Nothing was archived or deleted.';
+const ALREADY_RUNS = 'An archive is already running.';
+const OLD_PAGE = 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.';
 const NOT_ENDED = {
     running: 'The archive stopped before its end was saved. Nothing was deleted.',
     deleting: 'It is not known yet whether the records were deleted, because that has not been read from the database yet.',
@@ -42,7 +51,7 @@ const NOT_ENDED = {
 // compared before the delete; archive_status, email_sent and email_sent_at change on their own and are left out
 const FEEDBACK_COLUMNS = ['comment', 'admin_notes', 'metadata', 'is_active', 'data_retention', 'photo_path', 'processed_photo_path'];
 
-const state = { busy: false, progress: null, recovering: null };
+const state = { busy: false, progress: null, recovering: null, stuck: null }; // stuck: why no archive starts although none runs
 const reportedRecoveryErrors = new Set(); // "<run id>: <error>", so a row that keeps failing is logged once
 
 const query = async (sql, params = []) => (await db.pool.promise().query(sql, params))[0];
@@ -74,14 +83,14 @@ function updateRun(id, fields) {
 }
 
 function readAutomationState() {
-    const read = readJson(paths.dataFile(STATE_FILE), {});
-    const saved = read && typeof read === 'object' && !Array.isArray(read) ? read : {};
+    const file = paths.dataFile(STATE_FILE), read = readJson(file, null), good = read && typeof read === 'object' && !Array.isArray(read);
+    const saved = good ? read : {}, damaged = !good && fs.existsSync(file); // then automaticState.js says that it is not known
     const waitMs = clockCheck.waitMs();
     const now = new Date().toISOString();
     const { enabledAt } = settingsStore.read().automatic;
     // one from before it was switched on is over, and a time ahead is from a clock that was wrong
     const failingSince = saved.failingSince <= now && saved.failingSince > (enabledAt > now ? '' : enabledAt) ? saved.failingSince : null;
-    return { ...saved, failingSince, ...(waitMs ? { waitsUntil: new Date(Date.now() + waitMs) } : {}) };
+    return { ...saved, failingSince, ...(damaged && { damaged }), ...(waitMs ? { waitsUntil: new Date(Date.now() + waitMs) } : {}) };
 }
 
 function writeAutomationState(next) {
@@ -168,8 +177,17 @@ async function collectRows(criteria, collectedAt) {
 async function collect(criteria, encrypt, collectedAt = new Date()) {
     const raw = await collectRows(criteria, collectedAt);
     const plan = await files.planPhotos(raw.feedback, raw.lostFound, criteria.includePhotos !== false);
+    const { lost, unread } = await photoFolders.lostFolders(query, plan.uncopied);
+    if (unread.length) {
+        const keyOf = ({ id, column }) => `${column}:${id}`, moved = new Set(unread.map(keyOf));
+        plan.missing = plan.missing.filter((photo) => !moved.has(keyOf(photo)));
+        plan.unread.push(...unread);
+    }
     const selection = writer.buildSelection(raw, plan, { encrypt: encrypt ? auth.encryptEmail : null });
     selection.vipLeaves = raw.vipLeaves;
+    selection.lostFolders = lost;
+    // what staff have to confirm: every photo that should be in the zip and is not there, also the few of a folder that is not asked about
+    selection.lostPhotos = lost.length ? plan.uncopied.length - unread.length : 0;
     return selection;
 }
 
@@ -186,10 +204,12 @@ async function preview(criteria) {
     return {
         counts: {
             feedback: c.feedback, visitors: c.visitors, visitorsKept: c.visitorsKept, visitorsDeleted: c.visitorsDeleted, answers: c.answers,
-            likes: c.likes, lostFound: c.lostFound, photos: s.photosOnDisk, photosArchived: c.photos, missingPhotos: c.missingPhotos,
+            likes: c.likes, lostFound: c.lostFound, photos: s.photosOnDisk, photosArchived: c.photos, missingPhotos: c.missingPhotos, unreadPhotos: c.unreadPhotos,
             leaves: drawn.leaves, leavesNamed: drawn.named, vipLeaves: s.vipLeaves
         },
         photoBytes: s.photoBytesOnDisk,
+        photoProblem: files.unreadText(s.unreadPhotos), // '' or why nothing can be deleted now
+        photoQuestion: s.lostFolders.length ? { text: photoFolders.lostText(s.lostFolders), photos: s.lostPhotos } : null, // null or what staff have to confirm first
         estimatedBytes: s.estimatedBytes,
         oldest: s.oldest,
         newest: s.newest,
@@ -211,23 +231,29 @@ function criteriaFromSettings(s, now = new Date()) {
     };
 }
 
-async function prepareTarget(requested, savedFolder, estimatedBytes) {
+// The folder of a run and the names in it. A drive that gives no answer ends this after waitMs. No file of the archive is there
+// yet, so nothing of this try goes on when the drive answers later. The first question wakes a drive that sleeps, because the other
+// folders of the history have 5 seconds each
+async function prepareTarget(requested, savedFolder, estimatedBytes, waitMs) {
     const chosen = typeof requested === 'string' && requested.trim() ? requested.trim() : savedFolder;
-    const problem = await files.folderRealProblem(chosen || '');
-    if (problem) throw httpError(400, problem, 'folder');
     const target = chosen ? path.resolve(chosen) : files.DEFAULT_FOLDER;
-    const gone = await folderTest.goneFolders();
-    let free;
+    const ask = (work) => folderTest.inTime(target, work, waitMs);
+    let free, names;
     try {
-        free = await folderTest.prepare(target, gone);
+        const problem = await ask(() => files.folderRealProblem(chosen || ''));
+        if (problem) throw httpError(400, problem, 'folder');
+        const gone = await folderTest.goneFolders();
+        free = await ask((job) => folderTest.prepare(target, gone, job));
         folderTest.note({ folder: target });
+        names = await ask(() => disk.readdir(target));
     } catch (error) {
+        if (error.status || comesBack(error)) throw error;
         folderTest.note({ folder: target, error });
-        throw httpError(400, error.gone ? error.message : `The archive folder cannot be used (${error.code || error.message}).`, 'folder');
+        throw httpError(400, error.gone || error.late ? error.message : `The archive folder cannot be used: ${folderTest.whyNot(target, error)}`, 'folder');
     }
     const needed = Math.ceil(estimatedBytes * 1.1) + folderTest.MIN_FREE;
     if (free < needed) throw httpError(400, `Not enough free space in the archive folder: about ${formatSize(needed)} is needed and ${formatSize(free)} is free.`, 'folder');
-    return target;
+    return { target, names };
 }
 
 function setProgress(runId, fields) {
@@ -242,8 +268,11 @@ async function setStage(runId, stage, extra = {}) {
 // Starts a run and returns its id once the history row exists; the work carries on in the background.
 // Throws an error with .status 409 (busy), 503 (the settings file cannot be used) or 400 (nothing to archive, folder
 // problem) before any row is written.
-async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, req = null, onFinish = null }) {
-    if (state.busy) throw httpError(409, 'An archive is already running.');
+// photosGone: how many missing photos staff confirmed as really gone (photoFolders.js). Only the window sends it, and null when it had
+// nothing to ask. A page from before the update does not send it at all
+async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, photosGone, req = null, onFinish = null }) {
+    if (state.stuck) throw httpError(503, state.stuck);
+    if (state.busy) throw httpError(409, ALREADY_RUNS);
     const { settings, problem, status = 503 } = settingsStore.forRun();
     if (problem) throw httpError(status, problem);
     state.busy = true;
@@ -251,11 +280,11 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
     try {
         await ensureRecovered();
         const active = await query('SELECT id FROM visitor_archives WHERE status IN (?) LIMIT 1', [ACTIVE_STATUSES]);
-        if (active.length) throw httpError(409, 'An archive is already running.');
+        if (active.length) throw httpError(409, ALREADY_RUNS);
         // The window that was confirmed says what happens to the leaves. Somebody else can have saved another choice since then
         const shown = deleteAfter && criteria.types.includes('feedback') && req && req.body ? req.body.leaves : undefined;
         // a page from before an update does not say it, and its window can have promised that the leaves stay without names
-        if (shown === undefined && deleteAfter && criteria.types.includes('feedback') && req && settings.leaves !== 'keep') throw httpError(400, 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.');
+        if (shown === undefined && deleteAfter && criteria.types.includes('feedback') && req && settings.leaves !== 'keep') throw httpError(400, OLD_PAGE);
         if (shown !== undefined && shown !== settings.leaves) throw httpError(409, 'Somebody else changed the setting Leaves on the tree. No archive was started and nothing was deleted. Look at this window again, then start.', 'leaves');
         // whole seconds, like the TIMESTAMP columns it is compared with before the delete
         const collectedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
@@ -265,10 +294,14 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
                 ? 'Nothing to archive: the only records that match these dates are VIP leaves, and VIP leaves stay on the tree.'
                 : 'Nothing to archive: no records match these dates.');
         }
-        const target = await prepareTarget(folder, settings.folder, selection.estimatedBytes);
+        // somebody agreed to a number. Photos that went or came back since then were not part of it
+        const lost = selection.lostPhotos;
+        if (deleteAfter && lost && req && photosGone === undefined) throw httpError(400, OLD_PAGE);
+        if (deleteAfter && lost && photosGone !== undefined && photosGone !== lost) throw httpError(409, `The number of missing photos is ${lost} now${photosGone === null ? '' : `, not ${photosGone}`}. No archive was started and nothing was deleted. Look at this window again, then start.`, 'photos');
+        const { target, names } = await prepareTarget(folder, settings.folder, selection.estimatedBytes, trigger === 'automatic' ? folderTest.WAIT_MS : HAND_WAIT_MS);
         const startedAt = new Date();
         const used = (await query('SELECT file_name FROM visitor_archives WHERE folder = ? AND file_name IS NOT NULL', [target])).map((r) => r.file_name);
-        const fileName = files.pickArchiveName(target, startedAt, used, await fs.promises.readdir(target));
+        const fileName = files.pickArchiveName(target, startedAt, used, names);
         const c = selection.counts;
         const result = await query('INSERT INTO visitor_archives SET ?', [{
             started_at: startedAt, trigger_type: trigger, started_by: startedBy, status: 'running', stage: 'collecting',
@@ -281,6 +314,7 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         state.progress = { runId, stage: 'collecting', processedEntries: 0, totalEntries: 0, processedBytes: 0, totalBytes: 0, startedAt: startedAt.toISOString() };
         const job = {
             runId, trigger, startedBy, criteria, deleteAfter: !!deleteAfter, folder: target, fileName, startedAt, selection, onFinish,
+            confirmed: lost && photosGone === lost ? lost : 0,
             collectedAt, guard: recentGuard(collectedAt),
             // the "Leaves on the tree" setting as it was at the start; a later change only affects later archives
             leaves: { mode: settings.leaves, ...archivedLeaves.countDrawn(selection.records.feedback) },
@@ -291,28 +325,55 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         console.log(`Visitor archive ${runId} started (${trigger}): ${c.feedback} feedback, ${c.lostFound} lost & found, ${c.visitors} visitor${c.visitors === 1 ? '' : 's'}`);
         runJob(job)
             .catch((error) => console.error(`Visitor archive ${runId} stopped: ${error.message}`))
-            .finally(() => { letGo(); state.busy = false; state.progress = null; });
+            .then(() => job.silent && afterSilence(job))
+            .finally(() => { letGo(); state.busy = false; state.progress = state.stuck = null; });
         return runId;
     } finally {
         if (!started) state.busy = false;
     }
 }
 
+// Staff agreed that so many photos have no copy, and the history keeps that
+const goneText = (n) => `The records were deleted, but ${n === 1 ? '1 photo was' : `${n} photos were`} missing and ${n === 1 ? 'has' : 'have'} no copy. That was confirmed before the start.`;
+const both = (...sentences) => sentences.filter(Boolean).join(' ') || null;
+// An archive that keeps the records is written without the photos that nobody could read or find, and says so
+const withoutPhotos = (unread) => (unread ? `The archive was saved, but not every photo is in the zip. ${unread}` : null);
+const stoppedEarly = (error) => `The records were deleted, but the clean-up stopped early (${error.message}).`;
+
+// The run has ended because its drive gave no answer, but Windows can still write what was asked before. So no other archive starts until
+// that has come back. Then the unfinished file goes, as after every other fault
+async function afterSilence(job) {
+    state.progress = null;
+    if (job.silent.writes) state.stuck = `The drive of ${job.folder} still owes an answer from the archive of ${folderTest.timeOf(job.startedAt)}. The server may still be writing there, so it starts no other archive. Connect the drive again or pull it out. If that does not help, restart the kiosk server.`;
+    const tidy = job.silent.rest.catch(() => {}).then(() => answered(job.folder)).then(async () => {
+        if (await clearFiles(job)) await query("UPDATE visitor_archives SET file_state = 'none' WHERE id = ? AND file_state = ?", [job.runId, leftFiles.LEFT]);
+    }).catch((error) => console.debug(`Visitor archive ${job.runId}: ${error.message}`)); // its row says that a file may be left
+    if (job.silent.writes) await tidy;
+}
+
 async function runJob(job) {
+    // a photo that nobody could read has no copy, so its record stays, and with it all the others: they are one delete. The run ends
+    // before the zip, because the automatic archive tries again by itself and would leave a whole zip each time
+    const unread = files.unreadText(job.selection.unreadPhotos);
+    if (job.deleteAfter && unread) return finishRun(job, 'failed', `${NOTHING_DONE} ${unread}`);
+    // most photos of a folder are missing, so it may be the wrong one. Only a person can say that they are really gone
+    const lost = photoFolders.lostText(job.selection.lostFolders);
+    if (job.deleteAfter && lost && !job.confirmed) return finishRun(job, 'failed', `${NOTHING_DONE} ${lost} ${photoFolders.CONFIRM}`);
     try {
         await writeAndCheck(job);
     } catch (error) {
-        return finishRun(job, 'failed', `The archive could not be written: ${error.message}`, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
+        const why = error.unread ? `${NOTHING_DONE} ${files.unreadText([error.unread])}` : error.late ? `The archive was ended, because ${error.message}. ${NOTHING_DONE} Look whether the drive is connected and switched on, then archive again.` : `The archive could not be written: ${/^E[A-Z]+$/.test(error.code) ? folderTest.whyNot(job.folder, error) : error.message}`;
+        return finishRun(job, 'failed', why, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
     }
-    if (!job.deleteAfter) return finishRun(job, 'saved', null);
+    if (!job.deleteAfter) return finishRun(job, 'saved', withoutPhotos(unread || lost));
     let visitorsDeleted;
     try {
-        await setStage(job.runId, 'deleting', { status: 'deleting' });
-        visitorsDeleted = await oneDeletion.ofRun(() => deleteRecords(job));
+        visitorsDeleted = await deleteWithFile(job);
     } catch (error) {
         // the commit got no answer: the row of the run tells whether the records went with it
         if (error.commitUnknown) return patient(() => recoverRow({ id: job.runId }, job)).catch((notRead) => endLater(job, notRead));
         // the transaction rolled back, so nothing was deleted
+        if (error.fileLost) return endWithoutFile(job, error);
         if (error.recordsChanged) return finishRun(job, 'saved', CHANGED_MESSAGE);
         if (error.kioskBusy) return finishRun(job, 'saved', error.message);
         if (error.code === 'ER_NO_SUCH_TABLE') return finishRun(job, 'saved', 'The archive was saved and checked, but the database needs an update before records can be deleted: run npm run db:migrate, then archive again.');
@@ -322,12 +383,12 @@ async function runJob(job) {
     let warning = null;
     try {
         await setStage(job.runId, 'cleaning', { status: 'cleaning', visitors_deleted: visitorsDeleted });
-        warning = await cleanUp(job.selection.photoSources, job.selection.records.feedback);
+        warning = await cleanUp(job.manifest, job.selection.records.feedback, job.mark);
     } catch (error) {
         if (comesBack(error)) return endLater(job, error);
-        warning = `The records were deleted, but the clean-up stopped early (${error.message}).`;
+        warning = stoppedEarly(error);
     }
-    return finishRun(job, 'done', warning, { visitors_deleted: visitorsDeleted });
+    return finishRun(job, 'done', both(job.confirmed && goneText(job.confirmed), warning), { visitors_deleted: visitorsDeleted });
 }
 
 // write <name>.partial -> check it -> rename -> sidecar; any error removes every file of this run (job.cleared: for sure)
@@ -335,8 +396,11 @@ async function writeAndCheck(job) {
     const finalPath = path.join(job.folder, job.fileName);
     const partial = `${finalPath}.partial`;
     const sidecar = `${finalPath}.sha256`;
-    const place = await leftFiles.placeOf(job.folder);
+    const bytes = job.selection.estimatedBytes;
+    // writes: the drive can still do it after the limit
+    const drive = (work, writes) => onDrive(job.folder, work, bytes).catch((error) => { if (error.late) job.silent = { writes, rest: error.rest }; throw error; });
     try {
+        job.place = await drive(() => leftFiles.placeOf(job.folder), false);
         await setStage(job.runId, 'writing');
         const meta = {
             archiveId: job.runId, createdAt: job.startedAt, createdBy: job.trigger === 'automatic' ? 'automatic' : job.startedBy, trigger: job.trigger,
@@ -344,20 +408,43 @@ async function writeAndCheck(job) {
             encryption: { keyFingerprint: auth.keyFingerprint(), developmentKey: auth.usesDevelopmentKey() },
             leaves: job.leaves
         };
-        const written = await writer.writeArchive(job.selection, meta, partial, (progress) => setProgress(job.runId, progress));
+        const written = await drive(({ alive }) => writer.writeArchive(job.selection, meta, partial, (progress) => { alive(); setProgress(job.runId, progress); }), true);
         await setStage(job.runId, 'verifying');
-        const check = await writer.verifyArchive(partial, { ids: job.selection.ids });
+        const check = await drive(() => writer.verifyArchive(partial, { ids: job.selection.ids }), false);
         if (!check.ok) throw new Error(`the finished file did not pass the check (${check.problems[0]})`);
-        await fs.promises.rename(partial, finalPath);
-        await fs.promises.writeFile(sidecar, `${written.sha256}  ${job.fileName}\n`);
+        await drive(() => disk.rename(partial, finalPath), true);
+        await drive(() => disk.writeFile(sidecar, `${written.sha256}  ${job.fileName}\n`), true);
         await updateRun(job.runId, { file_size: written.size, file_sha256: written.sha256, key_fingerprint: meta.encryption.keyFingerprint, file_state: 'present' });
-        job.fileSize = written.size;
+        Object.assign(job, { fileSize: written.size, manifest: check.manifest, written: { file: finalPath, size: written.size, sha256: written.sha256, place: job.place } });
     } catch (error) {
-        // another server may have finished the file by now, so only the unfinished one of this server goes
-        const mine = { id: job.runId, started_at: job.startedAt, folder: job.folder, file_name: job.fileName };
-        job.cleared = await leftFiles.clear(mine, async () => (await leftFiles.placeOf(job.folder)) === place, !error.takenOver);
+        job.cleared = error.late ? !('place' in job) : await clearFiles(job, !error.takenOver); // before the place was known nothing was written
         throw error;
     }
+}
+
+// True when it is sure that no file of this run is left. zipToo: another server may have finished the file by now, then only the
+// unfinished one of this server goes
+function clearFiles(job, zipToo = true) {
+    const mine = { id: job.runId, started_at: job.startedAt, folder: job.folder, file_name: job.fileName };
+    return onDrive(job.folder, (wait) => leftFiles.clear(mine, async () => (await leftFiles.placeOf(job.folder)) === job.place, () => zipToo && !wait.over))
+        .catch((error) => { if (error.late) return false; throw error; });
+}
+
+// The whole finished file is read again before the delete begins, and deleteRecords looks at it once more before its commit.
+// When it looks different there, it is read again: a program that only touches it must not stop the archive
+async function deleteWithFile(job) {
+    for (let turn = 1; ; turn++) {
+        job.mark = await finishedFile.readAgain(job.written);
+        if (turn === 1) await setStage(job.runId, 'deleting', { status: 'deleting' });
+        try { return await oneDeletion.ofRun(() => deleteRecords(job)); } catch (error) { if (error.fileLost !== 'touched' || turn === 3) throw error; }
+    }
+}
+
+async function endWithoutFile(job, error) {
+    const [status, message, fields] = finishedFile.endOf(error, job.folder);
+    // the checksum file of a zip that is not there says nothing, and it holds no visitor data
+    if (error.fileLost === 'gone') await disk.rm(`${job.written.file}.sha256`, { force: true }).catch(() => {});
+    return finishRun(job, status, message, fields);
 }
 
 // Inside the delete transaction: locks the selected rows (FOR UPDATE, so nobody can change them before the commit)
@@ -398,7 +485,8 @@ async function recordsChanged(all, job) {
 // again from the top when a save starts (error.kioskBusy after too many tries).
 // With "Leaves on the tree" on keep or initials, the leaf of every feedback row the tree was drawing is written to
 // archived_leaves in this transaction, just before the row is deleted, and is not counted as a deleted leaf.
-// The row of the run goes to 'cleaning' in this transaction too, so it always tells whether the records are gone.
+// The row of the run goes to 'cleaning' in this transaction too, so it always tells whether the records are gone. What staff confirmed
+// goes into it as well, for a run that is cut off after this.
 function deleteRecords(job) {
     const { ids, records } = job.selection;
     const leafOptions = archivedLeaves.keeps(job.leaves.mode)
@@ -426,8 +514,9 @@ function deleteRecords(job) {
                     visitorsDeleted += await deletedCounts.deleteCounted({ all, run }, 'users', due.map((user) => user.id));
                 }
                 await deletedCounts.deleteCounted({ all, run }, 'lost_found_reports', ids.lostFound);
-                await run("UPDATE visitor_archives SET status = 'cleaning', stage = 'cleaning', visitors_deleted = ? WHERE id = ?", [visitorsDeleted, job.runId]);
-                await checkpoint(); // last look just before the commit
+                await run("UPDATE visitor_archives SET status = 'cleaning', stage = 'cleaning', visitors_deleted = ?, error_message = ? WHERE id = ?", [visitorsDeleted, job.confirmed ? goneText(job.confirmed) : null, job.runId]);
+                await checkpoint(); // the last question to the gate before the commit
+                await finishedFile.look(job.mark); // after it, because a file that is gone cannot be brought back, and a save only waits
                 return visitorsDeleted;
             })().then((count) => { finish(null, count); }, (error) => { finish(error); });
         }, (error, count) => (error ? reject(error) : resolve(count)));
@@ -448,11 +537,18 @@ async function purgeAnalysisCache(feedbackRecords) {
     if (texts.size) await cacheStore.purgeTexts(texts);
 }
 
-// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. Waits while the
-// database is away and throws when it stays away, because then all of it has to be done again
-async function cleanUp(photoSources, feedbackRecords) {
-    const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
-    let { note } = await photos.finish((sql, params) => patient(() => query(sql, params)));
+// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. manifest: read out of the
+// finished zip, and only the photos go that it has or that were left out on purpose (visitorFiles.js photosToDelete). Waits while the
+// database is away and throws when it stays away, because then all of it has to be done again. mark: the finished file as it
+// was read before the delete. When it is not that file any more, the photos stay: they are the only ones left
+async function cleanUp(manifest, feedbackRecords, mark) {
+    forgetDeleted(); // the numbers that tied them to their earlier tries (trace/visitNumbers.js)
+    // before the photos are noted: the retention clean up deletes what a note names
+    let note = await finishedFile.lookWell(mark).then(() => null, (error) => finishedFile.photosKept(error));
+    if (!note) {
+        const photos = photosOfArchive(files.photosToDelete(manifest));
+        ({ note } = await photos.finish((sql, params) => patient(() => query(sql, params))));
+    }
     try {
         await patient(() => purgeAnalysisCache(feedbackRecords || []));
     } catch (error) {
@@ -487,6 +583,7 @@ function ended(job, status, error, audit = true) {
     const c = job.selection.counts;
     if (status === 'failed' || status === 'interrupted') console.log(`Visitor archive ${job.runId} ${status}: ${error}`);
     else console.log(`Visitor archive ${job.runId} ${status === 'done' ? 'done, records deleted' : 'saved, records kept'}: ${job.fileName} (${formatSize(job.fileSize || 0)}), ${c.feedback} feedback, ${c.lostFound} lost & found${error ? `. ${error}` : ''}`);
+    if (job.trigger === 'manual' && status === 'done') require('./automaticState').endFailure(); // it catches its own errors
     if (job.onFinish) {
         try { job.onFinish({ runId: job.runId, status, error }); } catch (callbackError) { console.debug(`Visitor archive ${job.runId}: ${callbackError.message}`); }
     }
@@ -508,6 +605,19 @@ async function stillInDatabase(ids) {
     return (await countVisitorsLeft(visitors)) === visitors.length;
 }
 
+// The zip of a run that was cut off. It has to be the one that this run wrote: another stick can have the same letter, and a
+// whole zip of another archive under this name. why: what is wrong with it, or null. mark: for the look before the photos go
+async function fileOf(row, file) {
+    let mark = null, why = null, unread = false;
+    try { mark = await finishedFile.readAgain({ file, size: row.file_size, sha256: row.file_sha256 }); } catch (error) {
+        unread = error.fileLost === 'unread';
+        why = { changed: 'the archive file is not the one that was written', unread: `the archive file could not be read (${error.why})` }[error.fileLost] || 'the archive file is missing';
+    }
+    const check = mark && await onDrive(row.folder, () => writer.verifyArchive(file), row.file_size);
+    if (check && !check.ok) why = `the archive file did not pass the check (${check.problems[0]})`;
+    return { mark, why, unread, manifest: check && check.manifest };
+}
+
 // Ends a run that was cut off (restart, crash, power cut, a database that went away): never delete anything without a
 // checked manifest. job: the run of this server when its commit got no answer
 async function recoverRow({ id, stage }, job = null) {
@@ -523,27 +633,29 @@ async function recoverRow({ id, stage }, job = null) {
         ended(job || { runId: id, trigger: row.trigger_type, startedBy: row.started_by, fileName: row.file_name, fileSize: row.file_size, selection: { counts } }, status, error);
     };
     const finalPath = row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
-    const check = (row.status !== 'running' || row.file_state === 'present') && finalPath && (await files.pathExists(finalPath)) ? await writer.verifyArchive(finalPath) : null;
+    const found = (row.status !== 'running' || row.file_state === 'present') && finalPath ? await fileOf(row, finalPath) : { why: 'the archive file is missing' };
     if (row.status === 'running') {
-        if (check && check.ok) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
+        if (!found.why) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : withoutPhotos(files.unreadText(found.manifest.unreadPhotos || [])));
         // before the stage "writing" there was no file yet
-        const cleared = !finalPath || await leftFiles.clear(row, async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder));
+        // a whole file that could not be read now stays
+        const cleared = !finalPath || await onDrive(row.folder, (wait) => leftFiles.clear(row, async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder), () => !found.unread && !wait.over))
+            .catch((error) => { if (error.late) return false; throw error; });
         return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: cleared ? 'none' : leftFiles.LEFT });
     }
-    if (!check || !check.ok) {
-        const why = check ? `the archive file did not pass the check (${check.problems[0]})` : 'the archive file is missing';
-        if (row.status === 'deleting') return end(check ? 'saved' : 'failed', `The archive stopped during the delete step and ${why}. Check whether the records are still in the database before archiving again.`);
-        return end('done', `The records were deleted, but ${why}, so the photo clean-up was not finished.`);
+    if (found.why) {
+        if (row.status === 'deleting') return end(found.mark ? 'saved' : 'failed', `The archive stopped during the delete step and ${found.why}. Check whether the records are still in the database before archiving again.`);
+        return end('done', both(row.error_message, `The records were deleted, but ${found.why}, so the photo clean-up was not finished.`));
     }
-    const ids = check.manifest.ids || {};
+    const ids = found.manifest.ids || {};
     if (row.status === 'deleting' && await stillInDatabase(ids)) {
         return end('saved', 'Stopped before the records were deleted; they are still in the database.');
     }
     const extra = {};
     if (row.status === 'deleting') extra.visitors_deleted = (ids.visitorsDeleted || []).length - await countVisitorsLeft(ids.visitorsDeleted || []);
-    const data = await writer.readArchiveData(finalPath);
-    const warning = await cleanUp(check.manifest.photoSources, data.feedback);
-    return end('done', warning, extra);
+    const data = await onDrive(row.folder, () => writer.readArchiveData(finalPath), row.file_size);
+    // a fault of its own must not keep the row open, or no archive starts any more
+    const warning = await cleanUp(found.manifest, data.feedback, found.mark).catch((error) => { if (comesBack(error)) throw error; return withoutVisitor(stoppedEarly(error)); });
+    return end('done', both(row.error_message, warning), extra);
 }
 
 async function recover() {
@@ -649,8 +761,12 @@ async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
         const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw Object.assign(httpError(409, error.message), { late: error.late }); });
         if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
         if (!await stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
-        await fs.promises.rm(file, { force: true, maxRetries: 5 });
-        await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 }).catch(() => {}); // it holds no visitor data, and the zip is gone
+        const remove = async () => {
+            await disk.rm(file, { force: true, maxRetries: 5 });
+            await disk.rm(`${file}.sha256`, { force: true, maxRetries: 5 }).catch(() => {}); // it holds no visitor data, and the zip is gone
+        };
+        // the timer goes on after its limit. Somebody at the page waits, because the drive has answered a moment ago and "not deleted" could be wrong
+        await (limit ? folderTest.inTime(row.folder, remove, limit) : remove()).catch((error) => { throw error.late ? Object.assign(httpError(409, `${error.message} ${error.began ? 'It is not known whether the archive file was deleted.' : 'The archive file was not deleted.'}`), { late: true }) : error; });
     }
     await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw Object.assign(httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'), { fileGone: true }); });
 }
@@ -736,11 +852,9 @@ async function overview() {
     // the page counts how many files a shorter "Keep archive files" would delete
     const present = await query("SELECT id, finished_at, file_size, status, delete_records, folder, file_name FROM visitor_archives WHERE file_state = 'present' ORDER BY id DESC LIMIT 1000");
     const [last] = await query('SELECT * FROM visitor_archives ORDER BY id DESC LIMIT 1');
-    const automation = readAutomationState();
-    const lastAuto = automation.lastAutomaticResult || {};
-    const autoRow = lastAuto.runId ? await getRunRow(lastAuto.runId) : null; // a run that was ended later tells its real end here
     // asked together, so two drives that hang take 5 seconds and not 10
-    const [{ status, error }, folder, lastRun, onDisk] = await Promise.all([autoRow ? describeRun(autoRow) : lastAuto, folderTest.savedReport(), last ? describeRun(last) : null, filesOnDisk(totals, present)]);
+    const report = folderTest.savedReport();
+    const [automatic, folder, lastRun, onDisk] = await Promise.all([require('./automaticState').read(now, report), report, last ? describeRun(last) : null, filesOnDisk(totals, present)]);
     const softArchive = parametersConfigStore.readParametersConfig().archiveSettings || {};
     return {
         settings: s,
@@ -755,14 +869,7 @@ async function overview() {
             orphanVisitors: s.feedback.enabled ? Number(orphans.n) : 0,
             photos: (s.feedback.enabled ? Number(fb.photos || 0) : 0) + (s.lostFound.enabled ? Number(lf.photos || 0) : 0)
         },
-        automatic: {
-            enabled: s.automatic.enabled,
-            nextDueAt: isoOf(schedule.nextDueAt(s.automatic, automation, now)),
-            waitsForClock: Boolean(automation.waitsUntil), // the wait counts only while the PC runs, so nextDueAt is the earliest time
-            lastAt: automation.lastAutomaticAt || null,
-            lastResult: lastAuto.at ? { ...lastAuto, status, error } : null,
-            failingSince: status === 'done' ? null : automation.failingSince || null
-        },
+        automatic,
         running: state.progress ? { ...state.progress } : null,
         lastRun,
         totals: { runs: Number(totals.runs), ...onDisk },
@@ -777,7 +884,7 @@ async function overview() {
 }
 
 module.exports = {
-    ACTIVE_STATUSES, httpError, formatSize, preview, criteriaFromSettings, startRun, ensureRecovered, isBusy: () => state.busy, progressFor,
+    ACTIVE_STATUSES, ALREADY_RUNS, httpError, formatSize, preview, criteriaFromSettings, startRun, ensureRecovered, isBusy: () => state.busy, stuck: () => state.stuck, progressFor,
     getRunRow, listRuns, toRun, describeRun, archivePath, removeArchiveFile, filesToExpire, expireFiles, filesOnDisk, overview, readAutomationState, writeAutomationState,
     cleanUp, finishRun // for the unit tests
 };

@@ -25,6 +25,8 @@ const script = (name) => fs.readFileSync(path.join(PAGE, `${name}.js`), 'utf8').
 // head, came: how the same is said as the headline and the line under it, when nothing else is wrong
 const row = (outcome, ago) => ({ outcome, feedback_id: outcome === 'saved' ? 7 : null, save_ms: 12, received_at: new Date(NOW - ago * MIN) });
 const SAVED = row('saved', 90), failed = (n, outcome = 'error') => [...Array.from({ length: n }, (_, i) => row(outcome, 5 * (i + 1))), SAVED];
+// taps: the visitor of each tap that failed, the newest one first (trace/visitNumbers.js)
+const tapped = (...taps) => [...taps.map((who, i) => ({ ...row('error', 5 * (i + 1)), server: 'main', visit: `mjq1x2ab-${who}` })), SAVED];
 const ANSWERS = {
     'the newest one is saved': { rows: [row('saved', 5), ...failed(3)] },
     'no sign off at all': { rows: [] },
@@ -32,6 +34,8 @@ const ANSWERS = {
     'two were not saved': { rows: failed(2), n: 2, head: 'The newest 2 sign offs were not saved.', came: 'The last one was at 1:55 pm.', text: 'The newest 2 sign offs were not saved, the last one at 1:55 pm.' },
     'nobody saw the end of one': { rows: failed(1, 'save_unknown'), n: 1, head: 'The newest sign off has no save on record.', came: 'It was at 1:55 pm.', text: 'The newest sign off at 1:55 pm has no save on record.' },
     'four in an outage that the check saw': { rows: failed(4), n: 4, head: 'The newest 4 sign offs were not saved.', came: 'The last one was at 1:55 pm.', faults: [{ from: NOW - HOUR, to: NOW }], text: 'The newest 4 sign offs were not saved, the last one at 1:55 pm.' },
+    'one visitor tapped four times': { rows: tapped(7, 7, 7, 7), n: 1, head: 'The newest sign off was not saved in 4 tries.', came: 'The last try was at 1:55 pm.', text: 'The newest sign off was not saved in 4 tries, the last one at 1:55 pm.' },
+    'three visitors in five taps': { rows: tapped(9, 8, 7, 8, 7), n: 3, since: '1:35 pm', short: '3 not saved', warns: 'the newest 3 visitors could not sign off', text: 'The newest 3 visitors could not sign off, the last try at 1:55 pm.' },
     'three were not saved': { rows: failed(3), n: 3, short: '3 not saved', warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm.' },
     'nobody saw the end of three': { rows: failed(3, 'save_unknown'), n: 3, short: '3 not on record', warns: 'the newest 3 sign offs have no save on record', text: 'The newest 3 sign offs have no save on record, the last one at 1:55 pm.' },
     'an earlier read of three': { rows: failed(3), n: 3, readAt: iso(NOW - 4 * MIN), short: '3 not saved', warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm. This was last read at 1:56 pm.' },
@@ -168,7 +172,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 assert.ok(row.startsWith(!a.warns || open.open === false ? 'Sign off time is steady' : a.short === '3 not saved' ? 'Sign offs not saved the newest 3' : 'No save on record newest 3 sign offs'), at + row);
                 const sees = (p) => p.head + ' ' + p.line, isOpen = open.open !== false, warns = !!a.warns && isOpen, times = (text) => text.split(a.text).length - 1 + (a.head ? text.split(a.head + ' ' + a.came).length - 1 : 0);
                 // the first of the three came at 1:45 pm, the last one at 1:55 pm
-                if (warns) assert.match(row, /Since 1:45 pm no sign off has a save on record\./, at);
+                if (warns) assert.ok(row.includes(`Since ${a.since || '1:45 pm'} no sign off has a save on record.`), at + row);
 
                 if (!a.text) {
                     // saved, or nothing on record: no word about it, and green is green
@@ -206,7 +210,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     assert.equal(said.band.head === a.head, fine.header.tone === 'ok', `${at}: the headline is: ${said.band.head}`);
                     if (said.band.head === a.head) {
                         tally('the headline');
-                        assert.equal(said.header.head, a.n === 1 && a.head.includes('no save') ? 'No save on record' : a.head.replace(/^The n/, 'N').replace(/ (was|were) not saved\.$/, ' not saved'), at);
+                        assert.equal(said.header.head, a.n === 1 && a.head.includes('no save') ? 'No save on record' : a.head.replace(/^The n/, 'N').replace(/ (was|were) not saved( in \d tries)?\.$/, ' not saved'), at);
                         assert.ok(said.header.line.startsWith(a.head + ' ' + a.came + ' Click to open'), at + ': ' + said.header.line);
                         rest(said.band.line, ended.length ? 'The sign off checks pass again. Incident closed' : 'The sign off checks passed.');
                     }
@@ -236,7 +240,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     for (const place of ['band', 'dashboard']) assert.match(said[place].line, /Sign off once on a tablet: a saved one ends this warning\./, at);
                     if (!own) assert.match(said.step.line, /Sign off once on a tablet: a saved one ends this warning\./, at);
                     for (const place of ['band', 'header', 'dashboard']) assert.ok(['warn', 'fault'].includes(said[place].tone), `${at}: ${place} ${said[place].tone}`);
-                    assert.match(said.header.head, /^(Newest 3 sign offs not saved|No save on record)$/, at);
+                    assert.match(said.header.head, a.since ? /^Newest 3 visitors not saved$/ : /^(Newest 3 sign offs not saved|No save on record)$/, at);
                     if (!own) assert.deepEqual([said.step.tone, said.step.head], ['warn', a.short], at);
                     if (!own && checked !== 'no check yet') assert.deepEqual([said.map.tone, said.map.head, said.map.line], ['warn', a.short, a.text + ' The database answered its own check, so this does not show that the database is the reason.'], at);
                     if (!own) assert.equal(button.textContent, 'View the sign offs', at);

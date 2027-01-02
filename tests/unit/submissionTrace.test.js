@@ -137,6 +137,15 @@ test('the outcome kept for each kind of reply, and no row for a submission turne
     assert.equal(outcomeFor(400, true, false), null);
 });
 
+test('the route gives the tries of one visitor the same number (visitNumbers.js)', async (t) => {
+    const store = rowsStore(), app = await startApp(createTracer(store, { tracingOn: () => true }), openGate());
+    t.after(app.close);
+    const send = (name, more) => post(app.url, { ...more, userData: { name, email: `${name}@example.com` } });
+    for (const [name, more] of [['ann', { fail: true }], ['ben', { fail: true }], ['ann', {}], ['ann', { fail: true }]]) { await (await send(name, more)).text(); await settle(); }
+    await until(() => store.rows.length === 4);
+    assert.deepEqual(store.rows.map((row) => [row.outcome, row.visit && row.visit.split('-')[1]]), [['error', '1'], ['error', '2'], ['saved', '1'], ['error', '3?']]);
+});
+
 test('each step keeps its first time, only a real feedback id counts, and the row is written once', async () => {
     const store = rowsStore();
     const { clock, tracer } = clockTracer(store);
@@ -156,7 +165,7 @@ test('each step keeps its first time, only a real feedback id counts, and the ro
     await settle();
     assert.deepEqual(store.rows, [{
         feedbackId: 7, server: 'kiosk', source: 'mobile', receivedAt: new Date(1000), lineMs: 12, gateMs: 8, saveMs: 45,
-        replyMs: 5, committedAt: new Date(1061), outcome: 'saved', waitedBehind: 0, emailState: null, emailMs: null
+        replyMs: 5, committedAt: new Date(1061), outcome: 'saved', waitedBehind: 0, emailState: null, emailMs: null, visit: null
     }]);
 });
 
@@ -505,7 +514,7 @@ test('each statement gets one value per question mark, and a wall time is checke
     await store.cleanUp();
     assert.equal(asked.length, 8);
     for (const { sql, params } of asked) assert.equal((sql.match(/\?/g) || []).length, (params || []).length, sql);
-    assert.deepEqual(asked[0].params, [5, 'main', 'mobile', made, 1, 2, 3, 4, made, 'saved', 0, null, null]);
+    assert.deepEqual(asked[0].params, [5, 'main', 'mobile', made, 1, 2, 3, 4, made, 'saved', 0, null, null, null]);
     assert.deepEqual(asked[1].params, ['sent', 40, 5, made]);
     assert.match(asked[2].sql, /wall2d_at >= \? - INTERVAL 2 SECOND/);
     assert.deepEqual(asked[2].params, [5, made]);
@@ -549,7 +558,7 @@ test('a late save writes its row with the id first, then removes the old row tha
     assert.equal(asked.length, 2);
     for (const { sql, params } of asked) assert.equal((sql.match(/\?/g) || []).length, (params || []).length, sql);
     assert.match(asked[0].sql, /^INSERT INTO submission_traces/);
-    assert.deepEqual(asked[0].params, [6, 'kiosk', 'mobile', made, 1, 2, 61000, null, made, 'saved_late', 0, null, null]);
+    assert.deepEqual(asked[0].params, [6, 'kiosk', 'mobile', made, 1, 2, 61000, null, made, 'saved_late', 0, null, null, null]);
     assert.match(asked[1].sql, /^DELETE FROM submission_traces WHERE feedback_id IS NULL AND outcome = 'client_gone'/);
     assert.deepEqual(asked[1].params, ['kiosk', made]);
 });

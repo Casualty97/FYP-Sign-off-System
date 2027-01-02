@@ -21,8 +21,8 @@ async function dashboard(answers) {
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance,
         escapeHtmlSafe: esc, uiIcon: () => '', incidentAgoText: () => '5 min ago',
-        // a stand in for the letters of a browser: 6.3 px each in a title, 6.8 in the word on the right, a Chinese one 13 px
-        document: { body: {}, createElement: () => ({ getContext: () => answers.canvas === false ? null : ({ measureText(text) { const px = { '600 13px Inter': 6.3, '650 12px Inter': 6.8 }[this.font]; return { width: [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : px), 0) }; } }) }) },
+        // a stand in for the letters of a browser: 6.3 px each in a title, 6.8 in the word on the right, a Chinese one 13 px. The last three are the Kiosk card's
+        document: { body: {}, createElement: () => ({ getContext: () => answers.canvas === false ? null : ({ measureText(text) { const px = { '600 13px Inter': 6.3, '650 12px Inter': 6.8, '400 12.5px Inter': 6.1, '750 30px Inter': 16, '750 20px Inter': 10.7 }[this.font]; return { width: [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : px), 0) }; } }) }) },
         getComputedStyle: () => ({ fontFamily: 'Inter' }),
         fetch: async (url) => {
             const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : 'series';
@@ -97,6 +97,52 @@ test('emails that have to wait are told in grey and count for nobody', async () 
     assert.deepEqual([alone.widgets.needsCount(), alone.widgets.answer().id, alone.widgets.answer().tone], [0, undefined, 'calm']);
     assert.match(words(alone.html('needs')), /^Card 5 visitor emails did not go out They have to wait\. Cannot log in to the mail server\. Open$/);
     assert.deepEqual((await needs({ incidents: [], alerts: [{ ...ALERT, severity: 'low' }] })).titles, [], 'another low alert stays out, as before');
+});
+
+const FOOD = { id: 'food-waste-complaints', severity: 'low', calm: true, title: 'More answers about food this week', message: '4 answers in 5 days.', suggestedAction: 'Read them on the Feedback page.', metric: '4 this week', brief: '4 answers about food to read', open: 'feedback:food' };
+test('answers that somebody should read are a grey row with "Open", and nothing beside them says that there is no alert', async () => {
+    const OK = { s: 'ok', text: 'Visitors can sign off.', sub: '2 tablets are online.' }, calm = { ...EMAILS, severity: 'low', calm: true, message: 'They have to wait. Mail is not set up.', brief: '5 visitor emails did not go out. They have to wait' };
+    const said = async (incidents, alerts, path = OK) => { const page = await dashboard({ incidents, alerts }); if (path) page.widgets.signOff(path); await page.load('needs'); const { tone, text, sub, id } = page.widgets.answer(); return { line: [tone, text, sub, id], card: page.html('needs'), list: page.html('alerts', 'L'), count: page.widgets.needsCount() }; };
+    const food = await said([], [FOOD]);
+    assert.deepEqual(food.line, ['ok', 'Visitors can sign off.', 'No open incident. 4 answers about food to read.', undefined]);
+    assert.match(food.card, /<i class="is-soft".*<strong title="More answers about food this week">.*<button type="button" class="ui-link" data-open-incident="feedback:food" aria-label="Open More answers about food this week">Open<\/button>/);
+    assert.deepEqual((await said([], [calm])).line, ['ok', 'Visitors can sign off.', 'No open incident. 5 visitor emails did not go out. They have to wait.', undefined]);
+    assert.equal((await said([], [calm, FOOD])).line[2], 'No open incident. 5 visitor emails did not go out. They have to wait. 4 answers about food to read.');
+    assert.equal((await said([incident({ look: 'gone' })], [FOOD])).line[2], 'No open incident. 4 answers about food to read. The incidents that are still listed are being handled or were not found any more.');
+    assert.deepEqual((await said([], [FOOD], null)).line.slice(0, 2), ['calm', 'No open incident. 4 answers about food to read.']);
+    assert.equal((await said([], [{ ...calm, brief: undefined }])).line[2], 'No open incident. 5 visitor emails did not go out.', 'an answer without these words');
+    // the count of Needs you, the tag of the alerts and the line name the same: nobody has to do something now, and what there is stands there
+    const tag = (html) => /wg-tag is-(\w+)">([^<]*)/.exec(html).slice(1);
+    for (const [alerts, count, words] of [[[FOOD], 0, ['green', '1 low']], [[calm, FOOD], 0, ['green', '2 low']], [[ALERT, calm, FOOD], 1, ['red', '1 active']], [[{ ...FOOD, severity: 'medium', calm: false }, calm], 1, ['amber', '1 active']]]) {
+        const all = await said([], alerts);
+        assert.deepEqual([all.count, tag(all.list)], [count, words], words[1]);
+        for (const html of [all.line.join(' '), all.card, all.list]) assert.doesNotMatch(html, /no alert|No urgent|nothing has to be done/i);
+        assert.equal(all.list.split('is-soft').length - 1, alerts.filter((a) => a.calm).length, 'grey, not green, in the list of the alerts too');
+    }
+});
+
+test('the tile of the archive says the same as its page: when it does not work it counts no days', async () => {
+    const { wordsOf } = require('../../backend/features/archive/automaticState'), day = 24 * 3600 * 1000, since = '2026-12-18T10:05:00.000Z';
+    const tile = async (state, why, more) => {
+        const page = await dashboard({ series: { automatic: { enabled: true, nextDueAt: new Date(Date.now() + 3.5 * day).toISOString(), state, ...wordsOf(state, since, why), ...more }, totals: { files: 2, bytes: 2048 } } });
+        await page.load('archive');
+        return words(page.html('archive', 'S'));
+    };
+    assert.equal(await tile('failed', 'x'), 'Card Not working since 18 Dec 2026, 6:05 pm');
+    assert.equal(await tile('overdue', 'x'), 'Card Overdue since 18 Dec 2026, 6:05 pm');
+    assert.equal(await tile('running', ''), 'Card Running since 18 Dec 2026, 6:05 pm');
+    assert.equal(await tile('blocked'), 'Card Not ready the archive folder has a problem');
+    assert.equal(await tile('unknown', 'x'), 'Card Not known it could not be read');
+    assert.equal(await tile('waiting', ''), 'Card 4 days to the next archive');
+    assert.equal(await tile('off', '', { enabled: false }), 'Card Switched off automatic archiving');
+});
+
+test('"Open" beside automatic archiving opens its page, and only for who may open it', () => {
+    const board = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/dashboardBoard.js'), 'utf8').replace(/\r\n/g, '\n');
+    const opened = [], context = vm.createContext({ openPage: (key) => opened.push(key), openIncidentsPage: (id) => opened.push('incident ' + id), showFeedbackOfWeek: (word) => opened.push('feedback ' + word) });
+    vm.runInContext(/    function openNeed\(id\) \{\n[^]*?\n    \}\n/.exec(board)[0], context);
+    for (const id of ['page:visitor-archive', 'feedback:food', 'emails-left', '7']) context.openNeed(id);
+    assert.deepEqual(opened, ['visitor-archive', 'feedback food', 'incident emails-left', 'incident 7']);
 });
 
 test('slow numbers whose last load failed are due at the next refresh, not 5 minutes later', async () => {

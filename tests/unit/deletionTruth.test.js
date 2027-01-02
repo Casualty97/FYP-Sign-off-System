@@ -39,7 +39,7 @@ async function deletion(action, { commit = null, look = () => [], fail = () => n
         if (/visitor_save_gate/.test(text) && /^SELECT/.test(text)) return [];
         if (/^SELECT role FROM admin_users/.test(text)) return [{ role: 'system_admin' }];
         if (/^SELECT password_hash FROM admin_users/.test(text)) return [{ password_hash: HASH }];
-        if (/^SELECT \w+ AS path FROM/.test(text)) return []; // no other record shows the photo
+        if (/^SELECT \w+ AS path, id, created_at FROM/.test(text)) return []; // no other record shows the photo
         if (/^SELECT .* FROM feedback/.test(text) && !/COUNT/.test(text)) return [feedback];
         if (/^SELECT id FROM users WHERE id IN/.test(text)) return [{ id: 7 }];
         if (/^SELECT id, COALESCE\(created_at, last_visit\)/.test(text)) return [{ id: 7, created_at: feedback.created_at }];
@@ -154,7 +154,7 @@ test('an answer without words, or one that was cut off, is not told as "not dele
     for (const work of ['deleteSelectedArchive', 'bulkDeleteByDate']) {
         for (const status of [200, 500]) {
             const modal = {};
-            const context = vm.createContext({ console: { log() {}, error() {} }, sessionStorage: { getItem: () => 'staff' }, showNotification() {}, modal,
+            const context = vm.createContext({ console: { log() {}, error() {} }, sessionStorage: { getItem: () => 'staff' }, showNotification() {}, modal, archiveCopies: async () => '',
                 document: { querySelectorAll: () => [{ value: '5' }], getElementById: () => ({ value: '2026-09-30', textContent: '3' }) },
                 fetch: async () => ({ ok: status < 400, status, json: async () => { throw new SyntaxError('cut off'); } }) });
             vm.runInContext(`${script('archiveDeletion.js')}\nshowDeletionConfirmationModal = () => modal;`, context);
@@ -292,11 +292,16 @@ test('the tile of the automatic archive says since when it does not work', () =>
     };
     const [since, next] = ['2026-12-24T04:00:00.000Z', new Date(Date.now() + 5 * 3600 * 1000).toISOString()];
     const time = (value) => context.vaDateTime(value);
-    const failing = { enabled: true, nextDueAt: next, failingSince: since, lastResult: { at: since, status: 'failed', error: 'The database did not answer.' } };
-    assert.deepEqual(tile(failing), [`Not working since ${time(since)}. The database did not answer. Next: ${time(next)}`, true]);
-    assert.deepEqual(tile({ ...failing, lastResult: { at: since, status: 'saved', error: null } }), [`Not working since ${time(since)}. The records were not archived. Next: ${time(next)}`, true]);
-    assert.deepEqual(tile({ ...failing, failingSince: null }), [`Next: ${time(next)}`, false]);
-    assert.deepEqual(tile({ ...failing, enabled: false }), ['Switched off', false]);
+    // the words are the ones of the server, the Dashboard says the same (automaticState.test.js)
+    const { wordsOf } = require('../../backend/features/archive/automaticState');
+    const is = (state, why) => ({ enabled: true, nextDueAt: next, state, ...wordsOf(state, since, why) });
+    assert.deepEqual(tile(is('failed', 'the database did not answer')), [`Not working since ${time(since)}. The database did not answer. Next: ${time(next)}`, true]);
+    assert.deepEqual(tile(is('blocked')), [`The archive folder has a problem, so the next archive cannot start. Next: ${time(next)}`, true]);
+    assert.deepEqual(tile(is('running', '')), [`An archive is running since ${time(since)}. Next: ${time(next)}`, false]);
+    assert.deepEqual(tile(is('overdue', 'x.')), [`Overdue since ${time(since)}. x.`, true], 'no next time, because this one did not begin');
+    assert.deepEqual(tile(is('unknown', 'x.')), ['Not known. x.', true]);
+    assert.deepEqual(tile(is('waiting', '')), [`Next: ${time(next)}`, false]);
+    assert.deepEqual(tile({ ...is('off', ''), enabled: false }), ['Switched off', false]);
     // it is due already: the server says "now" then, and looks every 15 minutes
     assert.deepEqual(tile({ enabled: true, nextDueAt: new Date().toISOString() }), ['Next: within 15 minutes', false]);
 });

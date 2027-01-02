@@ -11,8 +11,9 @@ const TABLES = `
     CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email_encrypted TEXT, last_visit TEXT);
     CREATE TABLE feedback (id INTEGER PRIMARY KEY, user_id INTEGER, metadata TEXT, photo_path TEXT COLLATE NOCASE, processed_photo_path TEXT COLLATE NOCASE,
         data_retention TEXT DEFAULT 'longterm', is_active INTEGER DEFAULT 1, created_at INTEGER);
-    CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT COLLATE NOCASE, feedback_progress TEXT);
+    CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT COLLATE NOCASE, feedback_progress TEXT, created_at INTEGER);
     CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, created_at INTEGER);
+    CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, feedback_id INTEGER, visit TEXT);
 `;
 
 const toDate = (value) => (value === null ? null : new Date(value));

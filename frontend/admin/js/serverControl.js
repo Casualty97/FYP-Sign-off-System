@@ -183,7 +183,7 @@ function flashPolicy(id) {
     row.classList.remove('is-new');
     row.getBoundingClientRect();
     row.classList.add('is-new');
-    row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    row.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
 function policyRows(ol) {
@@ -225,6 +225,7 @@ function openPolicyModal(title, submitText) {
     modal.querySelector('.modal-title').textContent = title;
     modal.querySelector('.modal-submit-btn').textContent = submitText;
     policyFormTried = false;
+    policyFormSaid = null; // <Jun Kai/>
     updateFormFields();
     modal.style.display = 'block';
     setTimeout(() => {
@@ -303,6 +304,85 @@ function policyFormProblem(p) {
     return null;
 }
 
+// <Jun Kai start>
+// What the server says about the form as it is now: { key, name, check }, check null until the answer is there. The form of a policy that was
+// only opened asks nothing
+let policyFormSaid = null, policyFormWait = null;
+
+// Asks a moment after the last change, and draws the sentence again when the answer comes. An answer to older hours is dropped, and nothing waits for it
+function policyFormCheck(p) {
+    const key = JSON.stringify([policyListKey, { ...p, schedule_name: null, color: null }]), was = policyFormSaid;
+    if (was && was.key === key && (was.asked || was.name === p.schedule_name)) return was.check;
+    clearTimeout(policyFormWait);
+    const now = policyFormSaid = { key, name: p.schedule_name, asked: Boolean(was), check: null };
+    if (!was || policyFormProblem({ ...p, schedule_name: 'any' })) return null;
+    policyFormWait = setTimeout(async () => {
+        const check = await policyCheck({ kind: 'save', id: currentScheduleId || null, policy: { ...p, schedule_name: p.schedule_name || 'This policy' } });
+        if (!check || !check.said) return;
+        now.check = check; // no answer to older hours or another form is drawn: these have their own
+        updateFormFields();
+    }, 400);
+    return null;
+}
+
+// "open from 6:00 am to 6:00 pm", "open all day", "closed all day"
+const policyIsWhole = (s) => s.from === '00:00' && s.to === '24:00';
+const policyOpenText = (open) => (!open.length ? 'closed all day' : policyIsWhole(open[0]) ? 'open all day'
+    : `open ${open.map((s) => (s.next && s.to === '24:00' ? `from ${policyClock(s.from)} through all of the next day` : `from ${policySpan(s)}${s.next ? ' the next day' : ''}`)).join(' and ')}`);
+// "Fri, 1 Jan 2027", in this year without the year
+const policyDayText = (ymd) => policyDateText(ymd).replace(` ${new Date().getFullYear()}`, '');
+
+function policyShutText({ from, until, begun }) {
+    const at = begun ? 'now' : formatPlannedTime(from).replace(/^To/, 'to');
+    return until ? `The kiosk is then closed for ${Math.floor((Date.parse(until) - Date.parse(from)) / 86400000)} days in a row, from ${at} to ${formatPlannedTime(until)}.`
+        : `The kiosk is then closed from ${at}, and no policy opens it again within a year.`;
+}
+
+function policyOverText(p, { over: { again }, lost, keep }, closing) {
+    const day = (ymd) => policyDateText(ymd).replace(/^\w+, /, '');
+    return [`${p.specific_date === policyYmd(new Date()) ? 'The time of this policy' : day(p.specific_date)} is over, so ${lost || keep ? 'the policy would not count any more' : 'it would do nothing'}.`, closing,
+        again && `Did you mean ${day(again)}?`, policyLostText({ lost, keep })].filter(Boolean).join(' ');
+}
+
+const policyDaysChanged = (days) => `Changed in the next 7 days: ${days.map((d) => `${policyDayText(d.from)}${d.to === d.from ? '' : ` to ${policyDayText(d.to)}`} ${policyOpenText(d.open)}`).join(', then ')}.`;
+// What a change takes away on other days than the one it is about, and how both can stay when the policy got another kind
+const policyLostText = ({ lost, keep }) => [lost && lost.length && policyDaysChanged(lost), keep && 'To keep the old hours too, add a new policy instead of changing this one.'].filter(Boolean).join(' ');
+
+const policyModeText = (mode) => (mode === 'auto' ? '' : `${mode === 'manual' ? 'Manual mode is on' : 'The mode is not known'}, so this counts only once automatic mode is on.`);
+
+// The sentence of the form once the check has answered. sentence: what the form says without it, and it stays wherever it is true
+function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
+    const closing = closesNow && 'This closes the kiosk now.', takes = policyLostText(said);
+    if (said.over) return [policyOverText(p, said, takes && closing), takes && policyModeText(mode)].filter(Boolean).join(' ');
+    if (said.off) return `${sentence} The automation is off or in a dry run on this PC, so no policy counts here now.`;
+    const { day, days, shut } = said, names = (list) => list.map((name) => `"${name}"`).join(', ');
+    const on = day || days; // not for a disabled one
+    const kioskOn = ({ open }, ...dates) => `On ${dates.map(policyDayText).join(' and ')} the kiosk is then ${policyOpenText(open)}`;
+    const next = day && day.next, both = next && policyOpenText(next.open) === policyOpenText(day.open);
+    const covers = (list, which) => list.length && `${names(list)} also cover${list.length === 1 ? 's' : ''} ${which}.`;
+    const wider = policyIsStop(p) ? [] : (day ? [covers(day.also, 'this day'), covers(day.later, 'the next day')] : [covers(said.wider || [], 'these days')]).filter(Boolean);
+    return [
+        !day || day.as ? sentence : both ? `${kioskOn(day, day.date, next.date)}.` : `${kioskOn(day, day.date)}${next ? `, and on ${policyDayText(next.date)} ${policyOpenText(next.open)}` : ''}.`,
+        closing, // the most important one, so it does not stand at the end of five lines
+        next && day.as && `${kioskOn(next, next.date)}.`,
+        ...wider,
+        wider.length && `For shorter hours${day ? ' that day' : ''}, add a Stop policy for the rest.`,
+        on && beatenBy.length && `Higher policies still win where they overlap: ${names(beatenBy)}.`,
+        days && (days.length ? policyDaysChanged(days) : 'The open hours of the next 7 days stay as they are.'),
+        takes,
+        shut && policyShutText(shut),
+        (on || shut || takes) && policyModeText(mode)
+    ].filter(Boolean).join(' ');
+}
+
+// What is asked once before a save, beside the warning that every change has (policyWarning): a date that is over, or a kiosk that is
+// closed for more than 7 days in a row. Not for an edit that leaves the hours as they were
+function policyOddText(p, was, check) {
+    const said = check && check.said, same = was && was.id && POLICY_PARTS.every(([part, , text]) => ['Name', 'Colour'].includes(part) || text(p) === text(was));
+    return !said || same ? '' : said.over ? policyOverText(p, said) : said.shut ? [policyShutText(said.shut), policyModeText(check.mode)].filter(Boolean).join(' ') : '';
+}
+// <Jun Kai end>
+
 // Keeps the form in step with the choices and says in words what the policy will do
 function updateFormFields() {
     const type = document.getElementById('schedule-type');
@@ -332,7 +412,7 @@ function updateFormFields() {
     const box = document.getElementById('policy-summary');
     if (!box) return;
     const p = readPolicyForm();
-    const problem = policyFormProblem(p);
+    const problem = policyFormProblem(p), check = policyFormCheck(p); // <Jun Kai/>
     if (policyFormTried && problem) {
         box.textContent = problem;
         box.classList.add('is-error');
@@ -348,9 +428,9 @@ function updateFormFields() {
     const hours = p.all_day ? 'all day' : `from ${p.start_time ? policyClock(p.start_time) : '--:--'} to ${p.end_time ? policyClock(p.end_time) : '--:--'}${p.end_time && p.start_time && p.end_time <= p.start_time ? ' the next day' : ''}`;
     let text = p.action === 'stop'
         ? `The kiosk stays off ${when}, ${hours}, unless an Active policy higher in the list covers that time.`
-        : `The kiosk runs ${when}, ${hours}.`;
+        : `The kiosk runs ${when}, ${check && check.said.wider && check.said.wider.length ? 'at least ' : ''}${hours}.`; // <Jun Kai/>
     if (!p.is_active) text += ' It is saved as disabled, so it does nothing until you enable it.';
-    box.textContent = text;
+    box.textContent = check ? policySaidText(p, check, text) : text; // <Jun Kai/>
 }
 
 function policyPlacementMessage(data, created) {
@@ -380,7 +460,8 @@ async function saveSchedule() { // <Jun Kai/> async for the check below
     const id = currentScheduleId, was = policyFormWas;
     // the form can be closed, or opened for another policy, before the answer is there
     const formOpen = () => policyFormWas === was && document.getElementById('schedule-modal').style.display === 'block';
-    if (!(await policyConfirmClose({ kind: 'save', id: id || null, policy }, { title: 'Save this policy?', confirmText: 'Save anyway', cancelText: 'Keep editing' }))) {
+    if (!(await policyConfirmClose({ kind: 'save', id: id || null, policy }, { title: 'Save this policy?', confirmText: 'Save anyway', cancelText: 'Keep editing' },
+        (check) => [policyWarning(check), policyOddText(policy, was, check)].filter(Boolean).join('\n\n')))) {
         if (button) button.disabled = false;
         return;
     }
@@ -518,6 +599,12 @@ function policyEffect(check) {
 // '' for a change that neither opens nor closes the kiosk now and leaves something that closes it later
 const policyWarning = (check) => (check && !check.closesNow && !check.opensNow && !check.newlyEndless ? '' : policyEffect(check));
 
+// For a switch and a delete: the warning, or what the change takes away on the next days. The warning about closing now lists every day already
+function policyTakes(check) {
+    const said = check && !check.closesNow && check.said, takes = said ? [policyLostText(said), said.shut && policyShutText(said.shut)].filter(Boolean).join(' ') : '';
+    return [policyWarning(check), takes && [takes, policyModeText(check.mode)].filter(Boolean).join(' ')].filter(Boolean).join('\n\n');
+}
+
 // a kit window, with the focus back in its row when the list was drawn again behind it
 async function policyAsk(options, ask = uiConfirm) {
     // pressed twice while the check was on its way: one question. A refusal is always told
@@ -528,15 +615,19 @@ async function policyAsk(options, ask = uiConfirm) {
     return yes;
 }
 
+// The same date that is over, or the same long closed time, looked at a little later: that time ends when it did, and it begins when it did or has begun since
+const policySameOdd = (was, now) => Boolean(was.over ? now.over : was.shut && now.shut && was.shut.until === now.shut.until
+    && (was.shut.from === now.shut.from || (now.shut.begun && was.shut.from <= now.shut.from)));
+
 // Asks first when say has something to tell about the change; true when it should go ahead. After the answer it is worked out
-// once more, and asked again when the change would do something else by then
+// once more, and asked again when the change would do something else by then. The minutes that passed are nothing else
 async function policyConfirmClose(change, dialog, say = policyWarning) {
-    for (let told = ''; ;) {
-        const check = await policyCheck(change);
-        const message = say(check) || (told && check.kind ? policyEffect(check) : '');
-        if (!message || message === told) return true;
-        if (!(await policyAsk({ danger: Boolean(policyWarning(check)), ...dialog, message }))) return false;
-        told = message;
+    for (let told = null; ;) {
+        const check = await policyCheck(change), warning = policyWarning(check), said = (check && check.said) || {}, same = told && told.warning === warning;
+        const message = say(check) || (told && !same && check.kind ? policyEffect(check) : '');
+        if (!message || (told && message === told.message) || (same && policySameOdd(told.said, said))) return true;
+        if (!(await policyAsk({ danger: Boolean(warning || said.shut), ...dialog, message }))) return false;
+        told = { message, warning, said };
     }
 }
 // <Jun Kai end>
@@ -544,9 +635,9 @@ async function policyConfirmClose(change, dialog, say = policyWarning) {
 async function deleteSchedule(scheduleId) {
     await policyTurn; // <Jun Kai/>
     const policy = schedulesData.find((s) => Number(s.id) === Number(scheduleId));
-    // <Jun Kai start> the check's warning joins the kit window when deleting opens or closes the kiosk now
+    // <Jun Kai start> the check's warning joins the kit window when deleting opens or closes the kiosk now or takes away open hours later
     if (!(await policyConfirmClose({ kind: 'delete', id: scheduleId }, { title: `Delete "${policy ? policy.schedule_name : 'this policy'}"?`, confirmText: 'Delete', danger: true },
-        (check) => ['This cannot be undone.', policyWarning(check)].filter(Boolean).join('\n\n')))) return;
+        (check) => ['This cannot be undone.', policyTakes(check)].filter(Boolean).join('\n\n')))) return;
     // <Jun Kai end>
     policyTurn = policyRequest(`/api/admin/server-schedules/${scheduleId}`, { method: 'DELETE', body: JSON.stringify({ seen: policy && policy.key }) }, 'Could not delete the policy')
         .then(() => {
@@ -558,9 +649,9 @@ async function deleteSchedule(scheduleId) {
 
 async function toggleScheduleStatus(scheduleId, newStatus) { // <Jun Kai/> async for the check below
     const policy = schedulesData.find((s) => Number(s.id) === Number(scheduleId));
-    // <Jun Kai start> asks first when this switch opens or closes the kiosk now; No puts the switch back
+    // <Jun Kai start> asks first when this switch opens or closes the kiosk now or takes away open hours later; No puts the switch back
     const name = policy ? `"${policy.schedule_name}"` : 'this policy';
-    if (!(await policyConfirmClose({ kind: 'toggle', id: scheduleId, is_active: !!newStatus }, { title: `${newStatus ? 'Enable' : 'Disable'} ${name}?`, confirmText: newStatus ? 'Enable anyway' : 'Disable anyway' }))) {
+    if (!(await policyConfirmClose({ kind: 'toggle', id: scheduleId, is_active: !!newStatus }, { title: `${newStatus ? 'Enable' : 'Disable'} ${name}?`, confirmText: newStatus ? 'Enable anyway' : 'Disable anyway' }, policyTakes))) {
         renderPolicies(schedulesData);
         return;
     }
@@ -624,7 +715,7 @@ function initPolicyDrag(ol) {
     ol.addEventListener('keydown', policyKeyDown);
 }
 
-// Moves rows with a short slide: measure, change the DOM, then animate each row from its old place
+// Moves the rows around a dragged one with a short slide: measure, change the DOM, then animate each row from its old place
 function policyFlip(ol, still, change) {
     const rows = policyRows(ol).filter((row) => row !== still);
     const before = new Map(rows.map((row) => [row, row.offsetTop]));
@@ -737,7 +828,7 @@ function policyKeyDown(event) {
     const swapWith = rows[event.key === 'ArrowUp' ? index - 1 : index + 1];
     if (!swapWith) return;
     const before = rows.map((r) => r.dataset.id);
-    policyFlip(ol, null, () => ol.insertBefore(row, event.key === 'ArrowUp' ? swapWith : swapWith.nextElementSibling));
+    ol.insertBefore(row, event.key === 'ArrowUp' ? swapWith : swapWith.nextElementSibling); // no slide: the keyboard never waits for one
     handle.focus();
     savePolicyOrder(policyRows(ol).map((r) => r.dataset.id), before, row);
 }
@@ -1632,7 +1723,7 @@ async function loadAutomationStatus() {
         if (!lastAutomationStatus) {
             ['automation-next-stop-hint', 'automation-next-start-hint', 'policy-now-hint'].forEach((id) => setAutomationText(id, 'Could not be read'));
             const list = document.getElementById('automation-events');
-            if (list) list.innerHTML = '<li class="ui-empty">The history could not be read. The page tries again every minute.</li>';
+            if (list) writeScheduleHistory(list, '<li class="ui-empty">The history could not be read. The page tries again every minute.</li>');
             serverModeUnread();
             const policies = document.getElementById('policy-list');
             if (policies) policies.innerHTML = '<li class="policy-empty">The policies could not be read. The page tries again every minute.</li>';
@@ -1776,6 +1867,13 @@ const scheduleHistory = { events: [], total: 0, filter: 'all', shown: 30 };
 const HISTORY_STEP = 30;
 // What a line is called, its dot and its row: historyLines.js (shared with the page that opens after the PC was off)
 
+// The list is written only when a line changed, so what somebody marked or reads in it stays
+function writeScheduleHistory(list, html) {
+    if (scheduleHistory.drawn === html) return;
+    list.innerHTML = html;
+    scheduleHistory.drawn = html;
+}
+
 function renderScheduleHistory() {
     const list = document.getElementById('automation-events');
     if (!list) return;
@@ -1784,11 +1882,11 @@ function renderScheduleHistory() {
     const more = document.getElementById('schedule-history-more');
     if (!lines.length) {
         const none = { all: 'Nothing recorded yet', power: 'No start or stop recorded yet', schedule: 'Nothing recorded for the schedule yet' };
-        list.innerHTML = `<li class="ui-empty">${none[scheduleHistory.filter]}</li>`;
+        writeScheduleHistory(list, `<li class="ui-empty">${none[scheduleHistory.filter]}</li>`);
         if (more) more.hidden = true;
         return;
     }
-    list.innerHTML = lines.slice(0, scheduleHistory.shown).map(({ event }) => scheduleHistoryRow(event)).join('');
+    writeScheduleHistory(list, lines.slice(0, scheduleHistory.shown).map(({ event }) => scheduleHistoryRow(event)).join(''));
     if (more) {
         const shown = Math.min(scheduleHistory.shown, lines.length);
         more.hidden = lines.length <= shown;
@@ -1821,14 +1919,12 @@ function bindScheduleHistory(drawer) {
     drawer.dataset.bound = '1';
     drawer.addEventListener('cancel', (event) => { event.preventDefault(); closeScheduleHistory(); });
     drawer.addEventListener('click', (event) => { if (event.target === drawer) closeScheduleHistory(); });
-    drawer.addEventListener('close', () => { drawer.classList.remove('is-closing'); });
 }
 
 function openScheduleHistory() {
     const drawer = document.getElementById('schedule-history-drawer');
     if (!drawer || typeof drawer.showModal !== 'function') return;
     bindScheduleHistory(drawer);
-    drawer.classList.remove('is-closing');
     if (!drawer.open) drawer.showModal();
     scheduleHistory.shown = HISTORY_STEP;
     loadAutomationStatus();
@@ -1836,12 +1932,6 @@ function openScheduleHistory() {
 
 function closeScheduleHistory() {
     const drawer = document.getElementById('schedule-history-drawer');
-    if (!drawer || !drawer.open || drawer.classList.contains('is-closing')) return;
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        drawer.close();
-        return;
-    }
-    drawer.classList.add('is-closing');
-    setTimeout(() => { if (drawer.open) drawer.close(); }, 180);
+    if (drawer && drawer.open) drawer.close();
 }
 // <Jun Kai end>

@@ -190,7 +190,7 @@ async function archiveStep(cookie) {
     const photoFiles = [path.join(ROOT, 'uploads', 'photos', photoId), path.join(ROOT, 'uploads', 'processed', processedPhotoId), path.join(ROOT, report.body.itemPhotoPath)];
     const onDisk = photoFiles.filter((f) => fs.existsSync(f)).length;
     check(onDisk === 3, `the 3 seeded photo files are in this checkout's uploads folder (${onDisk}/3)`);
-    // a VIP leaf of the same age: a name on the VIP list with long-term consent, which the archive must leave alone
+    // a VIP leaf of the same age: a name on the VIP list whose sign off is kept long term, which the archive must leave alone
     vipName = `Vip Smoke ${stamp}`;
     await conn.query('INSERT INTO vip_management (name) VALUES (?)', [vipName]);
     const [vipUser] = await conn.query('INSERT INTO users (name, visit_count, created_at, last_visit) VALUES (?, 1, ?, ?)', [vipName, old, old]);
@@ -230,7 +230,7 @@ async function archiveStep(cookie) {
       await expect(`PUT /api/admin/visitor-archive/settings saves "Leaves on the tree" as ${choice}`, `${API}/settings`, (r) => r.body && r.body.success === true && r.body.settings && r.body.settings.leaves === choice || r.text.slice(0, 160), put({ leaves: choice }));
     }
     await expect('GET /api/admin/visitor-archive/overview reads the saved choice back', `${API}/overview`, (r) => r.body && r.body.settings && r.body.settings.leaves === 'initials' || r.text.slice(0, 160), { headers: { cookie } });
-    // the tree shows a name only with long-term consent, and only such a leaf keeps initials
+    // the tree shows a name only while the sign off is kept long term, and only such a leaf keeps initials
     const nameShown = ['longterm', 'indefinite'].includes(String(row.data_retention || '').toLowerCase());
     const leafLabel = nameShown ? 'A. S.' : 'Visitor';
     leafId = row.id;
@@ -603,7 +603,7 @@ async function archiveStep(cookie) {
       await expect('GET /api/admin/health with the session', `${BASE}/api/admin/health?all=1`, (r) => r.body && r.body.success === true && r.body.health && Array.isArray(r.body.health.checks) && r.body.health.checks.length >= 6 || r.text.slice(0, 160), { headers: { cookie } });
       // <Jun Kai start>
       await expect('the database answers whether a saved mail account got lost', `${BASE}/api/admin/health?all=1`, (r) => r.body.health.checks.some((c) => c.key === 'email' && c.detail.code !== 'not-checked') || r.text.slice(0, 160), { headers: { cookie } });
-      await expect('GET /api/admin/health/history with the session', `${BASE}/api/admin/health/history`, (r) => r.body && r.body.success === true && (r.body.history === null || (r.body.history.slots === 48 && typeof r.body.history.checks === 'object')) || r.text.slice(0, 160), { headers: { cookie } });
+      await expect('GET /api/admin/health/history with the session', `${BASE}/api/admin/health/history`, (r) => r.body && r.body.success === true && (r.body.history === null || (r.body.history.slots === 48 && typeof r.body.history.checks === 'object' && typeof r.body.history.stretches === 'object')) || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/email/status with the session (no password in it)', `${BASE}/api/admin/email/status`, (r) => r.body && r.body.success === true && typeof r.body.status === 'object' && !/"pass"/.test(r.text) || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/email/preview builds the thank-you email without sending it', `${BASE}/api/admin/email/preview`, (r) => r.body && r.body.success === true && /<html|<div|<table/i.test(r.body.preview.html || '') || r.text.slice(0, 160), { headers: { cookie } });
       // <Jun Kai end>

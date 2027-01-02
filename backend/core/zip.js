@@ -14,8 +14,10 @@ const { pipeline } = require('stream/promises');
 const yauzl = require('yauzl');
 
 // Always close() the handle in a finally block: Windows keeps the file locked while it is open
-function openZip(file) {
-    return yauzl.openPromise(file, { autoClose: false, strictFileNames: true });
+// through: { reader, size } for a file that is read in another way (archive/silentDrive.js)
+function openZip(file, through = null) {
+    const options = { autoClose: false, strictFileNames: true };
+    return through ? yauzl.fromRandomAccessReaderPromise(through.reader, through.size, options) : yauzl.openPromise(file, options);
 }
 
 // name -> entry. Two entries with the same name leave entries.size below zip.entryCount.

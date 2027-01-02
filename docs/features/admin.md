@@ -131,6 +131,22 @@ Other pages name a sign off by its number ("sign off 15"). The Feedback page and
 - The search takes the number as well: "15", "#15", "sign off 15" or "feedback 15". That one comes first and has its number under the date, because "15" also stands in many dates and answers.
 - `#feedback=15` and `#archive=15` open that visitor: the page of the table, the row and the panel. When the search or a filter leaves it out, they are cleared and the page says so. When the number is not there any more, no panel opens and the page says that it may have been archived or deleted. While the list loads, the panel of another visitor is closed.
 
+## Ratings on the Feedback pages (29 Dec 2026)
+
+A visitor who only tapped a rating used to stand in the column Typed feedback as "4". The Feedback page, the Archived Feedback page and their side panel now say what it is (frontend/admin/js/submissionList.js).
+In the side panel only typed words stand under Typed feedback. A rating and a chosen option stand under Questions and answers, each under its question.
+
+- "Rated 4 of 5" when the visitor gave nothing else. When the row shows typed words or a chosen option, the rating stands beside the number of answers: "2 answers, rated 1 of 5". With more than one rating question it is the lowest one: "Lowest rating 2 of 5".
+- The question says that an answer is a rating (`question_type`), so a visitor who typed "4" still has "4" there. The database keeps no end of a scale. The kiosk page always draws five buttons, so only 1 to 5 get "of 5", and any other value stands there as it was saved.
+- Until 26 December 2026 the kiosk page could send the rating of the visitor before (see [feedback.md](feedback.md)), and the server cannot see which ratings that were. Such a sign off keeps its number and gets a question mark: "Rated 4 of 5?", "2 answers, rated 1 of 5?". The mouse on the cell shows why, and the side panel says "Rated 4 of 5 (not sure)" with the same sentence. With "(not sure)" in the list five of nine rows were up to 20 px higher in a window of 1366 px.
+- From when a rating is sure comes from the database (backend/features/admin/feedbackList.js): migration 027 came after the repair, so the server that applied it had the repaired page. A tablet that had the old page open during the update keeps it until it loads itself again, so one day more is not sure. That day is a choice and no measurement.
+- Only a database that shows that it was new at 027 needs no such day: its first migration and its first account are at most ten minutes older than 027, and no sign off came before it. No clean up deletes the first account, so a kiosk whose old sign offs are all gone still shows that it was in use. When that account is gone the database shows nothing, and the day counts too. A backup that is put back and a database on a new PC keep these times.
+- When the time cannot be read, no rating is sure and the list still loads. The same goes for a kiosk in use whose clock was wrong at 027 (a time before 26 December 2026).
+- The search on both pages finds a rating as the list says it: "rated 1", "rated 1 of 5", "lowest rating". It takes whole words, so "ted" finds a visitor and no rating. With a question mark, "rated 1 of 5?" or "rated 1?", it finds only the ones that are not sure. A search without a letter, such as "5", finds what it always found.
+- Not covered: the CSV export and the Visitor Data Archive give the saved number without this remark. A sign off that was saved while the clock of the PC was ahead counts by that wrong time. A new and empty database on a PC whose tablets still show the page of an older kiosk looks like a new installation, and a page that stays open for more than a day after the update still counts as new.
+
+Tests: tests/unit/feedbackList.test.js.
+
 ## Typed settings are not lost without a question (26 Dec 2026)
 
 Until 26 Dec 2026 a click on another page of the menu threw away what was typed and not saved, on most pages without a word. A refresh and a closed tab did the same. Now `frontend/admin/js/unsaved.js` asks, in the same way on every page.

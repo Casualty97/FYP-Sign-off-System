@@ -80,10 +80,10 @@ function hang(t, folders, names = EVERY) {
         t.mock.method(fs.promises, name, (target, ...rest) => {
             if (!names.includes(name) || !folders.some((folder) => inside(folder, target))) return ask(target, ...rest);
             asked.push(`${name} ${target}`);
-            return new Promise((resolve, reject) => waiting.push((error) => (error ? reject(error) : resolve(ask(target, ...rest)))));
+            return new Promise((resolve, reject) => waiting.push(Object.assign((error) => (error ? reject(error) : resolve(ask(target, ...rest))), { target })));
         });
     }
-    const letGo = (error) => { const all = waiting; waiting = []; all.forEach((end) => end(error)); };
+    const letGo = (error, folder = null) => { const all = waiting.filter((one) => !folder || inside(folder, one.target)); waiting = waiting.filter((one) => !all.includes(one)); all.forEach((end) => end(error)); };
     const end = async (error) => { do { letGo(error); await turns(); } while (busy || waiting.length); t.mock.restoreAll(); }; // nothing goes on into the next test
     t.after(() => end());
     return { asked, held: () => waiting.length, letGo, end };
@@ -109,7 +109,10 @@ async function afterRestart() {
     for (const name of Object.keys(kept)) if (ours(name)) delete require.cache[name];
     try { return { ...await archive('folderTest').savedReport(), run: archive('visitorSettings').forRun().problem, settings: archive('visitorSettings').read() }; } finally { for (const name of Object.keys(kept)) require.cache[name] = kept[name]; }
 }
-const SILENT = /did not answer within 5 seconds\. A drive that was asleep can need a moment, so try again\./;
+const SILENT = /did not answer within 5 seconds\. A drive that was asleep can need a moment, so try again\.|gave no answer from \d+ \w+ \d{4}, \d+:\d\d [ap]m on\. Look whether it is connected and switched on\./; // the first one, and everybody after it
+
+// one of the drives that hang answers again
+async function letBack(drive, folder) { drive.letGo(null, folder); await until(() => !busy && archive('silentDrive').callsOut() === 1); await turns(); }
 
 // every question to the disk, with its name and its place. own: answers that are made up
 function watch(t, own = {}) {
@@ -176,6 +179,7 @@ function kiosk(windows, bavail = 1e6) {
         new Function('require', 'module', 'process', fs.readFileSync(file, 'utf8'))((wanted) => own[wanted] || theirs(wanted), module, Object.create(process, { platform: { value: windows ? 'win32' : 'linux' } }));
         return module.exports;
     };
+    own['./silentDrive'] = load('silentDrive');
     own['./visitorFiles'] = load('visitorFiles');
     return { asked, ...load('folderTest') };
 }
@@ -213,8 +217,8 @@ test('Check folder on the drive of the server answers beside a dead junction, an
     const waits = check({ folder: path.join(NEW, 'x') });
     await pass(5100);
     await first;
-    const said = `The drive of ${path.join(HUNG, 'a')} did not answer`;
-    assert.ok(String((await waits).body.folder.problem).startsWith(said), 'it waited behind that folder, and its own drive was not asked');
+    const said = `The drive of ${path.join(HUNG, 'a')} `;
+    assert.ok(String((await waits).body.folder.problem).startsWith(said), `it waited behind that folder, and its own drive was not asked: ${JSON.stringify((await waits).body)}`);
     assert.equal((await check({ folder: path.join(NEW, 'x') })).body.folder.problem, null);
     assert.ok((await lookAt({ folder: path.join(HUNG, 'b') })).body.folder.problem.startsWith(said), 'at once');
     assert.equal(drive.held(), 1);
@@ -227,7 +231,7 @@ test('Check folder on the drive of the server answers beside a dead junction, an
     await again(5100);
     const { problem } = (await late).body.folder;
     assert.ok(SILENT.test(problem) && problem.startsWith(`The drive of ${DIR} did not answer`), `the drive itself hangs: ${problem}`);
-    assert.ok((await lookAt({ folder: OLD })).body.folder.problem.startsWith(`The drive of ${DIR} did not`), 'so all its folders wait');
+    assert.ok((await lookAt({ folder: OLD })).body.folder.problem.startsWith(`The drive of ${DIR} gave no answer from`), 'so all its folders wait');
     await all.end();
 });
 
@@ -510,7 +514,7 @@ test('a run notes for the saved folder that it could write or not, and nothing f
     assert.deepEqual(noted(), good, 'another folder that refuses');
     t.mock.restoreAll();
     refuse(t, OLD, 'EACCES');
-    await assert.rejects(run(undefined), { status: 400, message: 'The archive folder cannot be used (EACCES).' });
+    await assert.rejects(run(undefined), { status: 400, message: 'The archive folder cannot be used: it is not allowed to write, read and delete files there (EACCES). Ask the person who looks after the kiosk to allow it, or choose another folder.' });
     assert.match((await report()).problem, /not allowed to write, read and delete files there \(EACCES\)/, 'the failed run at night is on the page');
 });
 
@@ -1001,7 +1005,7 @@ test('a drive that hangs holds the page for 5 seconds once and then no longer. I
     settings.write({ ...settings.read(), keepFiles: { amount: 1, unit: 'years' } });
     assert.deepEqual(await runner.expireFiles({ amount: 1, unit: 'years' }), { count: 2, bytes: 2000 }, 'the timer goes on with the other folders');
     const looked = await send('POST', '/runs/1/verify');
-    assert.deepEqual([looked.status, looked.body.error, drive.held()], [503, `The server could not look into the folder ${HUNG}. An archive drive may not answer. Check the drives, then try again.`, 1]);
+    assert.deepEqual([looked.status, SILENT.test(looked.body.error), drive.held()], [503, true, 1], looked.body.error);
     await drive.end();
     assert.deepEqual([isReady(await report()), (await page()).totals.unchecked, fs.existsSync(path.join(HUNG, '1.zip'))], [true, undefined, true], 'the drive is back');
 });
@@ -1022,7 +1026,7 @@ test('a drive that answers the first question and hangs on the next one holds on
     }
 });
 
-test('a healthy saved folder answers while a typed folder and one of the history are stuck', async (t) => {
+test('a healthy saved folder waits while a typed folder and one of the history are stuck, and answers when one of them is back', async (t) => {
     await fresh();
     zip(1, OLD);
     zip(2, PAST);
@@ -1031,6 +1035,8 @@ test('a healthy saved folder answers while a typed folder and one of the history
     await until(() => drive.held() === 2);
     await pass(5100);
     await Promise.all(both);
+    assert.match((await check({ saved: true })).body.folder.problem, /^The server waited for an answer from .*(hung and .*past|past and .*hung)\. Look whether these drives are connected and switched on, then try again\.$/, 'two of the 4 threads are held, so no third drive is asked');
+    await letBack(drive, HUNG);
     assert.equal(isReady((await check({ saved: true })).body.folder), true);
     const { folder, totals } = await page();
     assert.deepEqual([isReady(folder), totals], [true, { runs: 2, files: 1, bytes: 1000, missing: 0, unchecked: 1 }], 'only the files on the drive that hangs are not known');
@@ -1040,7 +1046,7 @@ test('a healthy saved folder answers while a typed folder and one of the history
     const moved = await save({ folder: NEW });
     assert.deepEqual([moved.status, isReady(moved.body.folder)], [200, true], moved.body.error);
     assert.match((await check({ folder: 'relative' })).body.folder.problem, /^Enter a full folder path/, 'nothing has to be asked for that');
-    assert.equal(drive.held(), 2);
+    assert.equal(drive.held(), 1);
     await drive.end();
     assert.equal((await lookAt({ folder: NEW })).body.folder.problem, null);
 });
@@ -1063,21 +1069,21 @@ test('the way out of a drive that hangs: the new folder is Ready at once and an 
     assert.ok(drive.held() <= 2, `${drive.held()} threads`);
 });
 
-test('three folders that hang: the page waits 5 seconds once and not for each, and no fourth one is asked', async (t) => {
+test('three folders that hang: the page waits 5 seconds once and not for each, and no third one is asked', async (t) => {
     await fresh(HUNG);
     zip(1, PAST);
     const drive = hang(t, [HUNG, NEW, PAST]), pass = clock(t);
     const all = [page(), lookAt({ folder: NEW })];
-    await until(() => drive.held() === 3);
+    await until(() => drive.held() === 2);
     await pass(5100);
     assert.equal(await stillWaits(all[0]), false);
     await Promise.all(all);
     for (let n = 0; n < 5; n++) await Promise.all([page(), lookAt({ folder: NEW }), check({ saved: true }), send('GET', '/runs')]);
     for (const ask of [() => lookAt({ folder: OLD }), () => save({ folder: OLD })]) {
         const said = JSON.stringify((await ask()).body);
-        for (const part of ['The server still waits for an answer from ', 'hung', 'new', 'past', '. Try again in a minute.']) assert.ok(said.includes(part), said);
+        for (const part of ['The server waited for an answer from ', 'hung', 'new', ' and ', ', then try again.']) assert.ok(said.includes(part), said);
     }
-    assert.equal(drive.held(), 3);
+    assert.equal(drive.held(), 2);
     await drive.end();
 });
 
@@ -1248,7 +1254,7 @@ test('two dead drives in the history cost the page 5 seconds once, not one after
     await until(() => drive.held());
     await pass(5100);
     assert.equal(await stillWaits(first), false);
-    assert.deepEqual([isReady((await check({ saved: true })).body.folder), (await first).totals.unchecked], [true, 2]);
+    assert.deepEqual([(await first).totals.unchecked, drive.held()], [2, 2]);
     await drive.end();
 });
 
@@ -1385,7 +1391,7 @@ test('the timer gives a drive that sleeps the time to wake up, and a request doe
     }
 });
 
-test('a run does not make a folder that was moved away while another folder of its drive hangs', async (t) => {
+test('a run does not make a folder that was moved away, and asks nothing while another folder of its drive hangs', async (t) => {
     const moved = path.join(PAST, 'moved');
     await fresh(moved);
     visitor();
@@ -1394,13 +1400,60 @@ test('a run does not make a folder that was moved away while another folder of i
     const drive = hang(t, [path.join(PAST, 'slow')]), pass = clock(t), started = run(undefined).catch((error) => error);
     await until(() => drive.held());
     await pass(5100);
-    assert.match((await started).message, /moved is not there any more, and it held archive files/);
+    assert.match((await started).message, SILENT);
+    assert.match((await run(undefined).catch((error) => error)).message, SILENT, 'at once');
+    assert.deepEqual([fs.existsSync(moved), drive.held()], [false, 1]);
+    await drive.end();
+    assert.match((await run(undefined).catch((error) => error)).message, /moved is not there any more, and it held archive files/);
     assert.equal(fs.existsSync(moved), false);
     fs.mkdirSync(moved);
-    assert.ok(await run(undefined), 'the folder is back, and the other one still hangs');
+    assert.ok(await run(undefined), 'the folder is back, and the other one answers');
     await idle();
     assert.equal(fs.readdirSync(moved).filter((name) => name.endsWith('.zip')).length, 1);
     await drive.end();
+});
+
+test('a folder that was moved away with archive files: the page, the tile and "Needs you" say that no archive can start, as a run does', async (t) => {
+    const moved = path.join(PAST, 'moved'), automaticState = archive('automaticState'), needsYou = () => automaticState.note(true);
+    await fresh(moved);
+    settings.write({ ...settings.read(), automatic: DAILY });
+    assert.deepEqual([(await report()).problem, (await page()).automatic.state, await needsYou()], [null, 'waiting', null], 'a new folder that nobody used yet is made by the archive');
+    zip(1, moved, false);
+    visitor();
+    const { folder, automatic } = await page(), asRun = await run(undefined).catch((error) => error.message);
+    db.exec('DELETE FROM feedback; DELETE FROM users');
+    assert.match(folder.problem, /moved is not there any more, and it held archive files\. Connect its drive or put the folder back/);
+    assert.deepEqual([folder.problem, automatic.state, automatic.text], [asRun, 'blocked', 'The archive folder has a problem, so the next archive cannot start.']);
+    assert.deepEqual([(await needsYou()).title, (await automaticState.note(false)).text.includes(moved)], ['The visitor data archive is not ready', false]);
+    assert.equal(fs.existsSync(moved), false, 'nobody makes it by looking');
+    // the timer finds it without the page, and it finds that the folder is back
+    archive('folderTest').lastSeen().problem = null;
+    archive('folderTest').lastSeen().at = 0;
+    await archive('visitorScheduler').tick(new Date());
+    await until(() => archive('folderTest').lastSeen().problem);
+    assert.equal((await needsYou()).metric, 'Not ready');
+    fs.mkdirSync(moved);
+    fs.rmSync(NOTE, { force: true });
+    await archive('visitorScheduler').tick(new Date());
+    await until(() => !archive('folderTest').lastSeen().problem);
+    assert.equal(await needsYou(), null);
+    // it is asked of the drive once a day, not at every look
+    const asked = watch(t);
+    await archive('visitorScheduler').tick(new Date());
+    await turns(60);
+    assert.deepEqual(asked.filter(([, target]) => inside(PAST, target)), []);
+});
+
+test('when an archive by hand has ended, the server looks whether it ended the failure of the automatic one', async (t) => {
+    await fresh();
+    visitor();
+    const ended = t.mock.method(archive('automaticState'), 'endFailure', async () => {});
+    for (const [deleteAfter, calls] of [[false, 0], [true, 1]]) {
+        const { status, body } = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter, password: 'made up', leaves: settings.read().leaves });
+        assert.equal(status, 202, body.error);
+        await idle();
+        assert.equal(ended.mock.callCount(), calls);
+    }
 });
 
 test('a folder with such a name that was saved before the rule stops neither the other settings nor an archive', async (t) => {
@@ -1494,9 +1547,8 @@ test('a junction on the drive of the server that leads to a dead drive does not 
     await late(second);
     await atOnce(third);
     assert.equal(drive.held(), 2, 'a second junction holds one more, and a third one none');
-    await late(path.join(PAST, 'a', 'deep'));
-    await atOnce(path.join(PAST, 'b'));
-    assert.equal(drive.held(), 3, 'another drive has one lane');
+    assert.match((await lookAt({ folder: path.join(PAST, 'a', 'deep') })).body.folder.problem, /^The server waited for an answer from /);
+    assert.equal(drive.held(), 2, 'never a third thread, on no drive');
     await drive.end();
 });
 

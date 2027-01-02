@@ -61,6 +61,45 @@ function submissionKeptBadge(feedback) {
     return `<span class="badge badge-${submissionTemporary(feedback) ? 'warning' : 'permanent'}">${submissionKeptText(feedback, 'Long-term')}</span>`;
 }
 
+// A rating in words, so that nobody takes the number for something the visitor typed. The question says that it is a rating.
+// The kiosk draws every rating as five buttons (frontend/feedback/js/questions.js) and the database keeps no end of a scale,
+// so any other value stands there as it was saved, without an end.
+const submissionOnScale = (value) => /^[1-5]$/.test(value);
+const submissionRated = (value) => (submissionOnScale(value) ? `${value} of 5` : value);
+const submissionRatings = (feedback) => (Array.isArray(feedback.question_answers) ? feedback.question_answers : [])
+    .filter((answer) => answer && String(answer.question_type || '').toLowerCase() === 'rating')
+    .map((answer) => String(answer.answer_value ?? '').trim()).filter(Boolean);
+
+// Until 26 December 2026 the kiosk page could send the rating of the visitor before. The server marks the sign offs that
+// surely came later (rating_sure, backend/features/admin/feedbackList.js), and without its mark a rating is not sure
+const submissionRatingSure = (feedback) => Number(feedback.rating_sure) === 1;
+const SUBMISSION_NOT_SURE = 'An older kiosk page could send the rating of the visitor before, and nothing shows that this sign off came from a newer page.';
+
+// "Rated 4 of 5", or '' without a rating. A sign off with more than one rating names the lowest, never a sum. A rating that
+// is not sure keeps its number and gets a question mark: "Rated 4 of 5?". Longer words made the rows higher at 1366 px
+function submissionRating(feedback) {
+    const given = submissionRatings(feedback);
+    if (!given.length) return '';
+    if (given.length > 1 && !given.every(submissionOnScale)) return `${given.length} ratings`;
+    const words = given.length === 1 ? `Rated ${submissionRated(given[0])}` : `Lowest rating ${submissionRated(given.sort()[0])}`;
+    return submissionRatingSure(feedback) ? words : `${words}?`;
+}
+
+// The search finds the rating as the list says it: "rated 1", "rated 1 of 5", "lowest rating". Whole words only, because
+// "ted" is a name, and with a question mark only what is not sure. A search without a letter finds what the visitor gave
+function submissionRatingFound(feedback, term) {
+    const shown = submissionRating(feedback).toLowerCase();
+    if (!/[a-z]/.test(term) || (term.includes('?') && !shown.endsWith('?'))) return false;
+    const words = (text) => ` ${(text.match(/[\p{L}\p{N}.]+/gu) || []).join(' ')} `;
+    return words(shown).includes(words(term));
+}
+
+// "2 answers", and the rating behind it when the row shows something else: "2 answers, rated 1 of 5"
+function submissionAnswerCount(feedback, answers, shown) {
+    const rating = submissionRating(feedback) === shown ? '' : submissionRating(feedback);
+    return `${answers} ${answers === 1 ? 'answer' : 'answers'}${rating ? `, ${rating[0].toLowerCase()}${rating.slice(1)}` : ''}`;
+}
+
 // a small picture made by the server (GET /api/admin/feedback/:id/thumb/:kind), so a page of 25 rows does not load 50 full photos
 function submissionThumb(feedback, kind) {
     const has = kind === 'raw' ? feedback.photo_path : feedback.processed_photo_path;
@@ -234,7 +273,7 @@ function makeSubmissionList(cfg) {
             ${tick}<td class="col-visitor"><span class="ui-who"><span class="ui-avatar" style="--ui-hue: ${SUBMISSION_AVATAR_HUES[id % SUBMISSION_AVATAR_HUES.length]}" aria-hidden="true">${escapeHtmlSafe(submissionInitials(name))}</span><span class="ui-who-text"><b title="${escapeHtmlSafe(name)}">${escapeHtmlSafe(name)}</b>${emailLine(feedback)}</span></span></td>
             <td class="ui-num col-visits">${Number(feedback.visits) || 1}</td>
             <td class="fb-wrap col-pledge">${pledge ? `<span class="ui-clamp">${escapeHtmlSafe(pledge)}</span>` : '<span class="ui-muted">No pledge</span>'}</td>
-            <td class="fb-wrap col-typed">${typed ? `<span class="ui-clamp">${escapeHtmlSafe(typed)}</span>` : '<span class="ui-muted">No typed feedback</span>'}${answers ? `<button type="button" class="ui-link" data-fb-answers>${answers} ${answers === 1 ? 'answer' : 'answers'}</button>` : ''}</td>
+            <td class="fb-wrap col-typed"${submissionRating(feedback).endsWith('?') ? ` title="${SUBMISSION_NOT_SURE}"` : ''}>${typed ? `<span class="ui-clamp">${escapeHtmlSafe(typed)}</span>` : '<span class="ui-muted">No typed feedback</span>'}${answers ? `<button type="button" class="ui-link" data-fb-answers>${escapeHtmlSafe(submissionAnswerCount(feedback, answers, typed))}</button>` : ''}</td>
             <td class="col-kept">${submissionKeptBadge(feedback)}</td>
             <td class="col-photos"><span class="ui-thumbs">${submissionThumb(feedback, 'raw')}${submissionThumb(feedback, 'processed')}</span></td>
             <td class="ui-time fb-date-cell col-date" title="Feedback ${id}, ${escapeHtmlSafe(submissionDateText(feedback, true))}">${escapeHtmlSafe(submissionDateText(feedback))}${id === typedNumber ? `<br><b>Feedback ${id}</b>` : ''}</td>
@@ -284,8 +323,9 @@ function makeSubmissionList(cfg) {
         const list = cfg.list();
         const name = feedback.name || 'Anonymous';
         const pledge = String(feedback.pledge || '').trim();
-        const typed = getFeedbackAnswerPreview(feedback);
         const answers = Array.isArray(feedback.question_answers) ? feedback.question_answers : [];
+        // the list shows a chosen option or the rating when nothing was typed. Here they stand below, under their question
+        const typed = answers.some((answer) => answer && String(answer.question_type || '').toLowerCase() === 'text' && String(answer.answer_value || '').trim()) ? getFeedbackAnswerPreview(feedback) : '';
         const index = list.findIndex((item) => Number(item.id) === id);
         const admin = sessionStorage.getItem('userRole') === 'system_admin';
         const p = `${cfg.key}-panel`;
@@ -301,7 +341,10 @@ function makeSubmissionList(cfg) {
             const translate = value && type === 'text' && adminAiAllows('translate')
                 ? `<button type="button" class="ui-link" onclick="translateAdminTextToEnglish('${p}-answer-${n}', '${p}-answer-english-${n}', this)">Translate to English</button><div class="ui-text fb-translated" id="${p}-answer-english-${n}" aria-live="polite"></div>`
                 : '';
-            return `<li><small>${escapeHtmlSafe((answer && answer.question_text) || `Question ${n + 1}`)}</small><span id="${p}-answer-${n}">${value ? formatAnswer(String(value), type) : '<em>No answer</em>'}</span>${translate}</li>`;
+            const rated = type === 'rating' ? submissionRated(String(value || '').trim()) : null, sure = submissionRatingSure(feedback);
+            const shown = rated ? `Rated ${escapeHtmlSafe(rated)}${sure ? '' : ' (not sure)'}` : value && rated === null ? formatAnswer(String(value), type) : '<em>No answer</em>';
+            const why = rated && !sure ? `<small>${SUBMISSION_NOT_SURE}</small>` : '';
+            return `<li><small>${escapeHtmlSafe((answer && answer.question_text) || `Question ${n + 1}`)}</small><span id="${p}-answer-${n}">${shown}</span>${why}${translate}</li>`;
         }).join('');
         return `
         <header class="ui-sidepanel-head">
